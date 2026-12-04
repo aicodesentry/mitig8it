@@ -7,14 +7,14 @@ How code goes from a push to running in production. This is the high-level overv
 The pipeline has two stages:
 
 1. **CI** (`.github/workflows/ci.yml`): the gate. Tests and security scans run on every PR and every push to `main`. Nothing is deployed here.
-2. **Deploy** (`.github/workflows/deploy-aws.yml`): one manual workflow, run from `main`.
+2. **Deploy** (`.github/workflows/deploy-aws.yml`): runs automatically after `CI` succeeds on a push to `main`, or by hand from `main`.
    It requires a successful CI run for the exact commit it deploys. There is no staging
    environment.
 
 ```mermaid
 flowchart TD
   Trigger[PR or push to main] --> CI[ci.yml: security scans, dependency audits, tests, docker build]
-  CI -->|success for exact commit| Deploy[manual deploy-aws.yml]
+  CI -->|success for exact commit| Deploy[deploy-aws.yml]
   CI -->|any job fails| Stop[Stop, nothing deploys]
 
   Deploy --> Build[Build four images, push to ECR]
@@ -53,7 +53,8 @@ CI does not push images or deploy anything. It only proves the code is safe and 
 
 ## Stage 2: Deploy
 
-An operator dispatches `Deploy AWS` from `main`, optionally with a commit SHA. The workflow
+`Deploy AWS` starts when `CI` succeeds on a push to `main`, or when an operator dispatches it
+from `main`, optionally with a commit SHA. The workflow
 resolves the SHA and stops unless CI succeeded for it. It then enforces the packaged
 quality-readiness evidence in compatibility mode, builds the four backend images, and pushes them to ECR tagged
 with the full SHA. SSM Run Command runs `deploy.sh <sha>` on the EC2 host, which runs the

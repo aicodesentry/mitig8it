@@ -1,5 +1,6 @@
-# AWS release, run by hand. CI must be green for the exact commit, and the backend
-# lands and answers /health before the public frontend moves.
+# AWS release. Runs automatically when CI succeeds on a push to main, or by hand
+# (optionally for an older commit, e.g. a rollback). CI must be green for the exact
+# commit, and the backend lands and answers /health before the public frontend moves.
 #
 # Backend: four images to ECR tagged with the full commit SHA, the host files in
 # infrastructure/aws/host/ to S3, then SSM runs /opt/mitig8it/deploy.sh <sha> on the
@@ -7,6 +8,10 @@
 name: Deploy AWS
 
 on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       ref:
@@ -30,7 +35,15 @@ env:
 
 jobs:
   verify-ci:
-    if: github.ref == 'refs/heads/main'
+    # Manual runs must be dispatched from main. Automatic runs need a successful CI run
+    # for a push to main in this repository (not a pull request, not a fork).
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -46,10 +59,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           INPUT_REF: ${{ inputs.ref }}
+          CI_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
         shell: bash
         run: |
           set -euo pipefail
-          if [ -z "$INPUT_REF" ]; then
+          # An automatic run deploys the commit CI tested, not whatever main is now.
+          if [ -n "$CI_HEAD_SHA" ]; then
+            SHA="$CI_HEAD_SHA"
+          elif [ -z "$INPUT_REF" ]; then
             SHA="$GITHUB_SHA"
           else
             SHA=$(gh api "repos/$GITHUB_REPOSITORY/commits/$INPUT_REF" --jq .sha)

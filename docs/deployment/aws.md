@@ -47,9 +47,10 @@ first; the `mitig8it/remediation-service` ECR repository is kept for that.
 
 ## Release flow
 
-Releases are manual. Run the `Deploy AWS` workflow (`.github/workflows/deploy-aws.yml`) from
-`main` in the Actions tab. The optional `ref` input picks a commit; empty means the commit
-`main` points at.
+Every push to `main` deploys automatically: when `CI` succeeds for that push, the `Deploy AWS`
+workflow (`.github/workflows/deploy-aws.yml`) deploys the exact commit CI tested. To redeploy
+or roll back, run `Deploy AWS` from `main` in the Actions tab; the optional `ref` input picks a
+commit, and empty means the commit `main` points at.
 
 1. `verify-ci` resolves the ref to a full SHA and stops unless a `CI` run for that exact
    commit on `main` succeeded.
