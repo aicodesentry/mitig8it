@@ -4,7 +4,6 @@ const cors = require('cors');
 const helmet = require('helmet');
 const client = require('prom-client');
 const webhookRoutes = require('./routes/webhooks');
-const internalRoutes = require('./routes/internal');
 const githubAppAuth = require('./services/githubAppAuth');
 const { startServer: startGrpcServer } = require('./github_grpc_server');
 const path = require('path');
@@ -99,7 +98,6 @@ app.get('/metrics', async (req, res) => {
 
 // Mount routes
 app.use('/webhooks', webhookRoutes);
-app.use('/internal', internalRoutes);
 
 // Health check
 app.get('/health', (req, res) => {

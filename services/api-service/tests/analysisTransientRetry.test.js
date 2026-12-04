@@ -1,4 +1,6 @@
-jest.mock('axios', () => ({ post: jest.fn() }));
+const mockGrpc = require('./helpers/grpcClientMocks');
+jest.mock('../src/clients/githubGrpcClient', () => mockGrpc.githubModule);
+jest.mock('../src/clients/analysisGrpcClient', () => mockGrpc.analysisModule);
 jest.mock('../src/db/findings', () => ({
   findByFingerprint: jest.fn(), upsert: jest.fn(), markFixed: jest.fn(),
   getActiveSuppressions: jest.fn().mockResolvedValue([]), mergeEvidenceDetails: jest.fn(),
@@ -15,7 +17,7 @@ jest.mock('../src/db/repositories', () => ({
 }));
 jest.mock('../src/utils/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 
-const axios = require('axios');
+const { transport } = mockGrpc;
 const runs = require('../src/db/analysisRuns');
 const findings = require('../src/db/findings');
 const logger = require('../src/utils/logger');
@@ -26,28 +28,27 @@ const basePayload = {
   installation_id: 1, pull_request_id: 'pr1', pull_request_number: 1,
   commit_sha: 'sha1', baseline_set: true,
 };
-const calls = (part) => axios.post.mock.calls.filter(([url]) => url.includes(part));
+const calls = mockGrpc.callsTo;
 const drain = () => new Promise((resolve) => setTimeout(resolve, 30));
 
 // A peer that is restarting: the analysis service was never reached.
 const unavailableError = () => new Error('14 UNAVAILABLE: No connection established');
 
 function failTier(error, tier = 'tier1') {
-  const original = axios.post.getMockImplementation();
-  axios.post.mockImplementation((url, ...args) => (
+  const original = transport.getMockImplementation();
+  transport.mockImplementation((url, ...args) => (
     url.includes(`/${tier}`) ? Promise.reject(error) : original(url, ...args)
   ));
 }
 
 beforeEach(() => {
   jest.clearAllMocks();
-  process.env.INTERNAL_SERVICE_TRANSPORT = 'http';
   process.env.GITHUB_SERVICE_INTERNAL_SECRET = 'test-secret';
-  axios.post.mockImplementation(async (url) => ({
-    data: url.includes('/pulls/files') ? { files: [], commit_sha: 'sha1' }
+  transport.mockImplementation(async (url) => (
+    url.includes('/pulls/files') ? { files: [], commit_sha: 'sha1' }
       : url.includes('/tier') ? { findings: [] }
-        : { review_id: 1, check_run_id: 1 },
-  }));
+        : { review_id: 1, check_run_id: 1 }
+  ));
 });
 
 describe('transient failure classification', () => {
@@ -153,8 +154,8 @@ describe('transient analysis failures are re-queued', () => {
   });
 
   test('a transport failure after publication is not retried', async () => {
-    const original = axios.post.getMockImplementation();
-    axios.post.mockImplementation((url, ...args) => (
+    const original = transport.getMockImplementation();
+    transport.mockImplementation((url, ...args) => (
       url.includes('/check-runs')
         ? Promise.reject(Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }))
         : original(url, ...args)

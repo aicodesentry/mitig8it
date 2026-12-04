@@ -1,12 +1,9 @@
-// The deployed GitHub adapter serves only gRPC, so the remediation client has to reach
-// it over gRPC and still hand callers the objects the REST path returned. These tests
-// drive both transports and compare their output.
+// The GitHub adapter serves only gRPC. The remediation client reaches it over gRPC and
+// hands callers plain objects, with failures shaped as error.response.status, which is
+// what remediationWorkflow reads.
 const grpc = require('@grpc/grpc-js');
 const githubPb = require('../src/grpc/generated/github_pb');
 
-jest.mock('axios', () => ({ create: jest.fn() }));
-
-const axios = require('axios');
 const { GitHubGrpcClient } = require('../src/clients/githubGrpcClient');
 const { GitHubRemediationClient } = require('../src/services/githubRemediationClient');
 
@@ -51,28 +48,19 @@ function grpcError(code, { status, details = 'Remediation action is superseded' 
   return error;
 }
 
-let restInstance;
-
 beforeEach(() => {
   jest.clearAllMocks();
-  restInstance = { post: jest.fn(async () => ({ data: { ok: true } })) };
-  axios.create.mockReturnValue(restInstance);
-  process.env.GITHUB_SERVICE_URL = 'http://github:8081';
   process.env.GITHUB_SERVICE_INTERNAL_SECRET = 'internal-secret';
   process.env.GITHUB_GRPC_URL = 'localhost:50051';
-  delete process.env.INTERNAL_SERVICE_TRANSPORT;
 });
 
 afterEach(() => {
-  delete process.env.GITHUB_SERVICE_URL;
   delete process.env.GITHUB_SERVICE_INTERNAL_SECRET;
   delete process.env.GITHUB_GRPC_URL;
-  delete process.env.INTERNAL_SERVICE_TRANSPORT;
 });
 
-describe('transport selection', () => {
-  test('INTERNAL_SERVICE_TRANSPORT=grpc delegates every remediation method to the gRPC client', async () => {
-    process.env.INTERNAL_SERVICE_TRANSPORT = 'grpc';
+describe('remediation client delegation', () => {
+  test('every remediation method delegates to the gRPC client', async () => {
     const grpcClient = {};
     // Only reads, comments and check runs remain. The App holds no write access to
     // repository contents, so there is no commit, merge or apply pre-flight method.
@@ -89,28 +77,11 @@ describe('transport selection', () => {
       await expect(client[method](envelopeBody)).resolves.toEqual({ rpc });
       expect(grpcClient[rpc]).toHaveBeenCalledWith(envelopeBody);
     }
-    expect(axios.create).not.toHaveBeenCalled();
-  });
-
-  test('gRPC transport needs no REST base URL or internal secret', () => {
-    process.env.INTERNAL_SERVICE_TRANSPORT = 'grpc';
-    delete process.env.GITHUB_SERVICE_URL;
-    delete process.env.GITHUB_SERVICE_INTERNAL_SECRET;
-    expect(() => new GitHubRemediationClient({ grpcClient: {} })).not.toThrow();
-  });
-
-  test('any other transport value keeps the REST path', async () => {
-    process.env.INTERNAL_SERVICE_TRANSPORT = 'http';
-    await new GitHubRemediationClient().snapshot({ pull_number: 1 });
-    expect(restInstance.post).toHaveBeenCalledWith(
-      '/internal/github/remediation/snapshot',
-      { pull_number: 1 }
-    );
   });
 });
 
 describe('gRPC request and response mapping', () => {
-  test('snapshot sends the envelope and finding paths and returns the REST snapshot shape', async () => {
+  test('snapshot sends the envelope and finding paths and returns the plain snapshot shape', async () => {
     const response = new githubPb.RemediationSnapshotResponse();
     const file = new githubPb.RemediationSourceFile();
     file.setPath('services/accounts.js');
@@ -162,7 +133,7 @@ describe('gRPC request and response mapping', () => {
 
 });
 
-describe('gRPC failures keep the REST error shape', () => {
+describe('gRPC failures keep the error.response.status shape', () => {
   test.each([
     ['PERMISSION_DENIED', grpc.status.PERMISSION_DENIED, 403, 403],
     ['NOT_FOUND', grpc.status.NOT_FOUND, 404, 404],
@@ -194,8 +165,8 @@ describe('gRPC failures keep the REST error shape', () => {
   });
 });
 
-test('both transports return an identical snapshot object for the same reply', async () => {
-  const restBody = {
+test('the remediation client returns the plain snapshot object callers consume', async () => {
+  const expected = {
     files: [{ path: 'services/accounts.js', content: 'const safe = true;\n', sha: commit }],
     tree_entries: [{ path: 'services/accounts.js', mode: '100644', type: 'blob', sha: commit }],
     head_tree_oid: tree,
@@ -205,8 +176,6 @@ test('both transports return an identical snapshot object for the same reply', a
     skipped: [{ path: 'TestVuln.cs', code: 'affected_source_missing',
       message: 'The finding source is unsupported or missing from the immutable tree.' }],
   };
-  restInstance.post.mockResolvedValue({ data: restBody });
-  const restResult = await new GitHubRemediationClient().snapshot({ ...envelopeBody, finding_paths: ['services/accounts.js'] });
 
   const response = new githubPb.RemediationSnapshotResponse();
   const file = new githubPb.RemediationSourceFile();
@@ -229,10 +198,9 @@ test('both transports return an identical snapshot object for the same reply', a
   skippedSource.setMessage('The finding source is unsupported or missing from the immutable tree.');
   response.setSkippedList([skippedSource]);
 
-  process.env.INTERNAL_SERVICE_TRANSPORT = 'grpc';
   const { client: grpcClient } = stubGrpcClient('snapshotRemediation', response);
   const grpcResult = await new GitHubRemediationClient({ grpcClient })
     .snapshot({ ...envelopeBody, finding_paths: ['services/accounts.js'] });
 
-  expect(grpcResult).toEqual(restResult);
+  expect(grpcResult).toEqual(expected);
 });

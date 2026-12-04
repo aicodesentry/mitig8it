@@ -1,19 +1,19 @@
-// Requires local HTTP + gRPC analysis processes, with LLM_TRIAGE_ENABLED=false.
+// Requires a local gRPC analysis process, with LLM_TRIAGE_ENABLED=false.
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
+const grpcJs = require('@grpc/grpc-js');
 const request = require('supertest');
 const jwt = require('jsonwebtoken');
 const dbUrl = new URL(process.env.DATABASE_URL || 'http://invalid');
 assert.ok(['127.0.0.1', 'localhost'].includes(dbUrl.hostname) && dbUrl.pathname.endsWith('_test'));
-assert.match(process.env.ANALYSIS_SERVICE_URL || '', /^http:\/\/(127\.0\.0\.1|localhost):\d+$/);
 assert.match(process.env.ANALYSIS_GRPC_URL || '', /^(127\.0\.0\.1|localhost):\d+$/);
 process.env.NODE_ENV = 'test';
 process.env.JWT_SECRET = 'transport-local-fixture';
-process.env.INTERNAL_SERVICE_TRANSPORT = 'http';
 const { pool } = require('../../src/config/database');
 const { callAnalysisTier } = require('../../src/services/prAnalysisOrchestrator');
 const { AnalysisGrpcClient } = require('../../src/clients/analysisGrpcClient');
+const analysisPb = require('../../src/grpc/generated/analysis_pb');
 const { createApp } = require('../../src/app');
 const grpc = new AnalysisGrpcClient(process.env.ANALYSIS_GRPC_URL);
 const source = 'const result = eval(req.body.code); // git add .';
@@ -22,24 +22,26 @@ const payload = { repository_full_name: 'fixture/transport', pull_request_number
     patch: `@@ -0,0 +1 @@\n+${source}`, additions: 1, status: 'added' }] };
 after(async () => { grpc.client.close(); await pool.end(); });
 
-test('real HTTP analysis rejects unauthenticated internal requests', async () => {
-  const response = await fetch(`${process.env.ANALYSIS_SERVICE_URL}/analyze/pr/tier1`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+test('real gRPC analysis rejects unauthenticated internal requests', async () => {
+  // The raw stub with empty metadata, because the client refuses to send a call without
+  // the secret before it reaches the server.
+  const error = await new Promise((resolve) => {
+    grpc.client.analyzeTier1(new analysisPb.AnalyzePullRequestRequest(), new grpcJs.Metadata(),
+      { deadline: new Date(Date.now() + 10000) }, (err) => resolve(err));
   });
-  assert.equal(response.status, 401);
+  assert.ok(error, 'an unauthenticated call must fail');
+  assert.equal(error.code, grpcJs.status.UNAUTHENTICATED);
 });
 
-test('HTTP and gRPC produce matching deterministic and native AST findings', async () => {
+test('the orchestrator reaches the real scanner over gRPC for deterministic and native AST findings', async () => {
   for (const tier of [1, 2]) {
-    const http = await callAnalysisTier(`/analyze/pr/tier${tier}`, payload, 30000);
-    const rpc = await grpc[tier === 1 ? 'analyzeTier1' : 'analyzeTier2'](payload, 30000);
-    assert.ok(http.findings.some(f => f.rule_id.includes('eval')));
-    assert.deepEqual(rpc.findings.map(f => f.rule_id).sort(), http.findings.map(f => f.rule_id).sort());
-    assert.equal(rpc.commit_sha, payload.commit_sha);
+    const result = await callAnalysisTier(`/analyze/pr/tier${tier}`, payload, 30000);
+    assert.ok(result.findings.some(f => f.rule_id.includes('eval')));
+    assert.equal(result.commit_sha, payload.commit_sha);
   }
 });
 
-test('authenticated playground uses the real HTTP scanner and persists user history', async () => {
+test('authenticated playground uses the real scanner and persists user history', async () => {
   const user = (await pool.query('INSERT INTO users (github_id, github_username) VALUES ($1,$2) RETURNING id',
     [Date.now(), `transport-${randomUUID()}`])).rows[0].id;
   const token = jwt.sign({ user_id: user }, process.env.JWT_SECRET);

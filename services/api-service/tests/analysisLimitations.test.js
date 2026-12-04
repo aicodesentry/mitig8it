@@ -6,7 +6,9 @@
  * states them in the check run summary and the review comment, and the check
  * stays green when a limitation is the only thing out of the ordinary.
  */
-jest.mock('axios', () => ({ post: jest.fn() }));
+const mockGrpc = require('./helpers/grpcClientMocks');
+jest.mock('../src/clients/githubGrpcClient', () => mockGrpc.githubModule);
+jest.mock('../src/clients/analysisGrpcClient', () => mockGrpc.analysisModule);
 jest.mock('../src/db/findings', () => ({
   findByFingerprint: jest.fn().mockResolvedValue(null),
   upsert: jest.fn(),
@@ -26,7 +28,7 @@ jest.mock('../src/db/repositories', () => ({
 }));
 jest.mock('../src/utils/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 
-const axios = require('axios');
+const { transport } = mockGrpc;
 const findingsDb = require('../src/db/findings');
 const runs = require('../src/db/analysisRuns');
 const { triggerAnalysisJob, __private } = require('../src/services/prAnalysisOrchestrator');
@@ -42,7 +44,7 @@ const payload = {
   baseline_set: true,
 };
 
-const calls = (part) => axios.post.mock.calls.filter(([url]) => url.includes(part));
+const calls = mockGrpc.callsTo;
 const drain = () => new Promise((resolve) => setTimeout(resolve, 40));
 
 const LEXICAL_LIMITATION = {
@@ -76,18 +78,18 @@ const FILES = {
 
 function mockRun({ findings = [], limitations = [] } = {}) {
   const filePaths = Object.keys(FILES);
-  axios.post.mockImplementation(async (url) => {
+  transport.mockImplementation(async (url) => {
     if (url.includes('/pulls/files')) {
-      return { data: { files: filePaths.map((path) => ({ path, patch: FILES[path], additions: 1 })) } };
+      return { files: filePaths.map((path) => ({ path, patch: FILES[path], additions: 1 })) };
     }
     if (url.includes('/files/content')) {
-      return { data: { files: filePaths.map((path) => ({ path, content: FILES[path].split('\n')[1].slice(1) })) } };
+      return { files: filePaths.map((path) => ({ path, content: FILES[path].split('\n')[1].slice(1) })) };
     }
-    if (url.includes('/tier1')) return { data: { findings: [], analysis_limitations: [] } };
-    if (url.includes('/tier2')) return { data: { findings, analysis_limitations: limitations } };
+    if (url.includes('/tier1')) return { findings: [], analysis_limitations: [] };
+    if (url.includes('/tier2')) return { findings, analysis_limitations: limitations };
     // Tier 3 triages what the earlier tiers produced; it reports no limitations.
-    if (url.includes('/tier3')) return { data: { findings } };
-    return { data: { review_id: 1, check_run_id: 1 } };
+    if (url.includes('/tier3')) return { findings };
+    return { review_id: 1, check_run_id: 1 };
   });
 
   findingsDb.upsert.mockImplementation(async (row) => ({
@@ -115,7 +117,6 @@ function mockRun({ findings = [], limitations = [] } = {}) {
 
 beforeEach(() => {
   jest.clearAllMocks();
-  process.env.INTERNAL_SERVICE_TRANSPORT = 'http';
   process.env.GITHUB_SERVICE_INTERNAL_SECRET = 'test-secret';
   findingsDb.findByFingerprint.mockResolvedValue(null);
 });

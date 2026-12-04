@@ -1,6 +1,7 @@
-const axios = require('axios');
+const mockGrpc = require('./helpers/grpcClientMocks');
 
-jest.mock('axios');
+jest.mock('../src/clients/githubGrpcClient', () => mockGrpc.githubModule);
+jest.mock('../src/clients/analysisGrpcClient', () => mockGrpc.analysisModule);
 jest.mock('../src/db/repositories', () => ({getProfile: jest.fn().mockResolvedValue({profile_status: 'ready', profile_data: {}}), queueUrgentProfiling: jest.fn()}));
 jest.mock('../src/services/githubApp', () => ({
   getInstallationToken: jest.fn(),
@@ -21,39 +22,47 @@ jest.mock('../src/services/remediationAutoGenerate', () => ({
 const { pool } = require('../src/config/database');
 const logger = require('../src/utils/logger');
 const { getInstallationToken } = require('../src/services/githubApp');
+const { transport } = mockGrpc;
 
 beforeEach(() => {
   jest.clearAllMocks();
-  process.env.GITHUB_SERVICE_URL = 'http://github-service:3002';
   process.env.GITHUB_SERVICE_INTERNAL_SECRET = 'test-secret';
-  process.env.ANALYSIS_SERVICE_URL = 'http://analysis-service:8001';
   getInstallationToken.mockResolvedValue('installation-token');
 });
 
 describe('PR Analysis Orchestrator — pure functions', () => {
-  test('githubServiceRequest retries transient network failures and then succeeds', async () => {
+  test('githubServiceRequest dispatches each operation to its GitHub gRPC method', async () => {
     const { __private } = require('../src/services/prAnalysisOrchestrator');
 
-    axios.post
-      .mockRejectedValueOnce(Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }))
-      .mockResolvedValueOnce({ data: { ok: true } });
+    transport.mockResolvedValueOnce({ ok: true });
 
     const result = await __private.githubServiceRequest('/internal/github/pulls/files', { hello: 'world' });
 
     expect(result).toEqual({ ok: true });
-    expect(axios.post).toHaveBeenCalledTimes(2);
+    expect(transport).toHaveBeenCalledTimes(1);
+    expect(transport).toHaveBeenCalledWith('/internal/github/pulls/files', { hello: 'world' });
   });
 
-  test('githubServiceRequest surfaces unreachable service errors clearly', async () => {
+  test('githubServiceRequest rejects an operation the gRPC client does not serve', async () => {
     const { __private } = require('../src/services/prAnalysisOrchestrator');
 
-    axios.post.mockRejectedValue(Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }));
+    await expect(
+      __private.githubServiceRequest('/internal/github/unknown', { hello: 'world' })
+    ).rejects.toThrow('Unsupported GitHub gRPC operation for /internal/github/unknown');
+    expect(transport).not.toHaveBeenCalled();
+  });
+
+  test('a GitHub gRPC failure reaches the caller unchanged, so the run-level retry can classify it', async () => {
+    const { __private } = require('../src/services/prAnalysisOrchestrator');
+    const unavailable = Object.assign(new Error('14 UNAVAILABLE: No connection established'), { code: 14 });
+
+    transport.mockRejectedValueOnce(unavailable);
 
     await expect(
       __private.githubServiceRequest('/internal/github/pulls/files', { hello: 'world' })
-    ).rejects.toThrow(/GitHub service unreachable/);
-
-    expect(axios.post).toHaveBeenCalledTimes(3);
+    ).rejects.toBe(unavailable);
+    expect(__private.isTransientInfrastructureError(unavailable)).toBe(true);
+    expect(transport).toHaveBeenCalledTimes(1);
   });
 
   test('buildReviewBody stays summary-only and does not duplicate finding details', () => {
@@ -828,17 +837,15 @@ describe('PR Analysis Orchestrator — pure functions', () => {
   test('enrichFilesForTier2 fetches full content for supported files and preserves fallback payload', async () => {
     const { __private } = require('../src/services/prAnalysisOrchestrator');
 
-    axios.post.mockImplementation((url) => {
-      if (url.includes('/internal/github/files/content')) {
+    transport.mockImplementation((operation) => {
+      if (operation.includes('/internal/github/files/content')) {
         return Promise.resolve({
-          data: {
-            files: [
-              { path: 'src/app.js', content: 'const value = req.query.file;\nfs.readFile(value);\n' },
-            ],
-          },
+          files: [
+            { path: 'src/app.js', content: 'const value = req.query.file;\nfs.readFile(value);\n' },
+          ],
         });
       }
-      return Promise.resolve({ data: {} });
+      return Promise.resolve({});
     });
 
     const files = await __private.enrichFilesForTier2({
@@ -851,15 +858,14 @@ describe('PR Analysis Orchestrator — pure functions', () => {
       ],
     });
 
-    expect(axios.post).toHaveBeenCalledWith(
-      expect.stringContaining('/internal/github/files/content'),
+    expect(transport).toHaveBeenCalledWith(
+      '/internal/github/files/content',
       expect.objectContaining({
         repository_full_name: 'owner/repo',
         installation_id: 12345,
         ref: 'abc123',
         paths: ['src/app.js'],
-      }),
-      expect.any(Object)
+      })
     );
     expect(files[0].content).toContain('fs.readFile');
     expect(files[0].reviewable_line_spans).toEqual([{ start: 1, end: 2 }]);
@@ -909,26 +915,21 @@ describe('PR Analysis Orchestrator — pipeline', () => {
     return new Promise((resolve) => setTimeout(resolve, 300));
   }
 
-  function mockAxiosRoute(url, response) {
-    // Helper: returns a function that matches URL patterns
-    return { url, response };
-  }
-
-  // Setup axios.post to route by URL pattern
-  function setupAxiosMocks(routes) {
-    axios.post.mockImplementation((url, data, opts) => {
+  // Route each gRPC operation to a reply or an error by a substring of its label.
+  function setupTransportMocks(routes) {
+    transport.mockImplementation((operation) => {
       for (const route of routes) {
-        if (url.includes(route.pattern)) {
+        if (operation.includes(route.pattern)) {
           if (route.error) return Promise.reject(route.error);
-          return Promise.resolve({ data: route.data });
+          return Promise.resolve(route.data);
         }
       }
-      return Promise.resolve({ data: {} });
+      return Promise.resolve({});
     });
   }
 
   test('marks run as failed when GitHub service is unreachable', async () => {
-    axios.post.mockRejectedValue(new Error('ECONNREFUSED'));
+    transport.mockRejectedValue(new Error('ECONNREFUSED'));
     pool.query.mockResolvedValue({ rowCount: 1, rows: [] });
 
     const { triggerAnalysisJob } = require('../src/services/prAnalysisOrchestrator');
@@ -944,7 +945,7 @@ describe('PR Analysis Orchestrator — pipeline', () => {
 
   test('individual required tier failure fails the run', async () => {
     // With progressive posting, a single tier failing is non-blocking
-    setupAxiosMocks([
+    setupTransportMocks([
       { pattern: '/pulls/files', data: { files: [{ path: 'app.py', patch: '+x=1', additions: 1 }] } },
       { pattern: '/files/content', data: { files: [{ path: 'app.py', content: 'x=1\n' }] } },
       { pattern: '/tier1', error: new Error('Tier 1 timeout') },
@@ -963,37 +964,14 @@ describe('PR Analysis Orchestrator — pipeline', () => {
     expect(pool.query).toHaveBeenCalledWith(
       expect.stringContaining("status = 'failed'"), expect.anything()
     );
-    expect(axios.post.mock.calls.some(([url, body]) => url.includes('/check-runs') && body.conclusion === 'success')).toBe(false);
+    expect(transport.mock.calls.some(([url, body]) => url.includes('/check-runs') && body.conclusion === 'success')).toBe(false);
   });
 
-  test('calls GitHub service with correct internal secret header', async () => {
-    setupAxiosMocks([
-      { pattern: '/pulls/files', data: { files: [] } },
-      { pattern: '/files/content', data: { files: [] } },
-      { pattern: '/tier1', data: { findings: [], tier: 1 } },
-      { pattern: '/tier2', data: { findings: [], tier: 2 } },
-      { pattern: '/tier3', data: { findings: [], filtered_count: 0, tier: 3 } },
-      { pattern: '/check-runs', data: { check_run_id: 2 } },
-    ]);
-    pool.query.mockResolvedValue({ rowCount: 1, rows: [{ count: 1 }] });
-
-    jest.isolateModules(() => {
-      const mod = require('../src/services/prAnalysisOrchestrator');
-      mod.triggerAnalysisJob(BASE_PAYLOAD);
-    });
-    await flushAsync();
-
-    expect(axios.post).toHaveBeenCalledWith(
-      expect.stringContaining('/internal/github/pulls/files'),
-      expect.any(Object),
-      expect.objectContaining({
-        headers: expect.objectContaining({ 'x-internal-secret': 'test-secret' }),
-      })
-    );
-  });
-
-  test('propagates the delivery and run identifiers to the github service over HTTP', async () => {
-    setupAxiosMocks([
+  // The gRPC client copies whatever requestContext holds into call metadata
+  // (grpcInternalAuth.test.js proves that on the wire), so the orchestrator's part is to
+  // have the identifiers in scope when it calls the GitHub service.
+  test('propagates the delivery and run identifiers to the github service', async () => {
+    setupTransportMocks([
       { pattern: '/pulls/files', data: { files: [] } },
       { pattern: '/tier1', data: { findings: [] } },
       { pattern: '/tier2', data: { findings: [] } },
@@ -1002,26 +980,28 @@ describe('PR Analysis Orchestrator — pipeline', () => {
       { pattern: '/check-runs', data: { check_run_id: 2 } },
     ]);
 
-    jest.isolateModules(() => {
-      const mod = require('../src/services/prAnalysisOrchestrator');
-      mod.triggerAnalysisJob({ ...BASE_PAYLOAD, delivery_id: 'delivery-abc' });
+    // Loaded without isolateModules so this test and the orchestrator share one
+    // requestContext store.
+    const requestContext = require('../src/utils/requestContext');
+    const route = transport.getMockImplementation();
+    const contextAtCall = new Map();
+    transport.mockImplementation((operation, ...args) => {
+      if (!contextAtCall.has(operation)) contextAtCall.set(operation, requestContext.toHeaders());
+      return route(operation, ...args);
     });
+
+    const mod = require('../src/services/prAnalysisOrchestrator');
+    mod.triggerAnalysisJob({ ...BASE_PAYLOAD, delivery_id: 'delivery-abc' });
     await flushAsync();
 
-    expect(axios.post).toHaveBeenCalledWith(
-      expect.stringContaining('/internal/github/pulls/files'),
-      expect.any(Object),
-      expect.objectContaining({
-        headers: expect.objectContaining({
-          'x-github-delivery': 'delivery-abc',
-          'x-analysis-run-id': BASE_PAYLOAD.analysis_run_id,
-        }),
-      })
-    );
+    expect(contextAtCall.get('/internal/github/pulls/files')).toEqual(expect.objectContaining({
+      'x-github-delivery': 'delivery-abc',
+      'x-analysis-run-id': BASE_PAYLOAD.analysis_run_id,
+    }));
   });
 
   test('posts review as COMMENT when no critical/high findings', async () => {
-    setupAxiosMocks([
+    setupTransportMocks([
       { pattern: '/pulls/files', data: { files: [] } },
       { pattern: '/files/content', data: { files: [] } },
       { pattern: '/tier1', data: { findings: [], tier: 1 } },
@@ -1039,14 +1019,14 @@ describe('PR Analysis Orchestrator — pipeline', () => {
     await flushAsync();
 
     // With no findings across any tier, no review is posted (only check-run)
-    const checkCall = axios.post.mock.calls.find(
+    const checkCall = transport.mock.calls.find(
       (call) => typeof call[0] === 'string' && call[0].includes('check-runs')
     );
     expect(checkCall).toBeTruthy();
   });
 
   test('queues automatic remediation only after the run is completed, and a queue failure never fails the run', async () => {
-    setupAxiosMocks([
+    setupTransportMocks([
       { pattern: '/pulls/files', data: { files: [] } },
       { pattern: '/files/content', data: { files: [] } },
       { pattern: '/tier1', data: { findings: [], tier: 1 } },
@@ -1085,7 +1065,7 @@ describe('PR Analysis Orchestrator — pipeline', () => {
   // rather than refused. The check run must say so: reporting a clean result on a pull
   // request the run only partly read would be the dishonest outcome.
   test('a file_cap limitation from the adapter is stated on the check run summary', async () => {
-    setupAxiosMocks([
+    setupTransportMocks([
       { pattern: '/pulls/files', data: {
         files: [{ path: 'app.py', patch: '+x=1', additions: 1 }],
         limitation: { kind: 'file_cap', message: 'Reviewed 200 of 812 changed files' },
@@ -1105,7 +1085,7 @@ describe('PR Analysis Orchestrator — pipeline', () => {
     });
     await flushAsync();
 
-    const checkRun = axios.post.mock.calls.find(([url]) => String(url).includes('/check-runs'));
+    const checkRun = transport.mock.calls.find(([url]) => String(url).includes('/check-runs'));
     expect(checkRun).toBeDefined();
     expect(checkRun[1].summary).toContain('Reviewed 200 of 812 changed files');
     // The cap is a coverage limit, not a failure: the run still completes and publishes.
@@ -1113,7 +1093,7 @@ describe('PR Analysis Orchestrator — pipeline', () => {
   });
 
   test('a run that read the whole pull request states no limitation', async () => {
-    setupAxiosMocks([
+    setupTransportMocks([
       { pattern: '/pulls/files', data: { files: [{ path: 'app.py', patch: '+x=1', additions: 1 }] } },
       { pattern: '/files/content', data: { files: [{ path: 'app.py', content: 'x=1\n' }] } },
       { pattern: '/tier1', data: { findings: [], tier: 1 } },
@@ -1130,13 +1110,13 @@ describe('PR Analysis Orchestrator — pipeline', () => {
     });
     await flushAsync();
 
-    const checkRun = axios.post.mock.calls.find(([url]) => String(url).includes('/check-runs'));
+    const checkRun = transport.mock.calls.find(([url]) => String(url).includes('/check-runs'));
     expect(checkRun).toBeDefined();
     expect(checkRun[1].summary).not.toMatch(/Reviewed \d+ of \d+ changed files/);
   });
 
   test('posts review after tier1 returns findings', async () => {
-    setupAxiosMocks([
+    setupTransportMocks([
       { pattern: '/pulls/files', data: { files: [{ path: 'test_vuln.js', patch: '@@ -0,0 +1,2 @@\n+const existing = true;\n+eval(req.body.code);', additions: 2 }] } },
       { pattern: '/files/content', data: { files: [{ path: 'test_vuln.js', content: 'const existing = true;\neval(req.body.code);\n' }] } },
       { pattern: '/tier1', data: { findings: [FINDING], tier: 1 } },
@@ -1162,7 +1142,7 @@ describe('PR Analysis Orchestrator — pipeline', () => {
     await flushAsync();
 
     // Review should be posted with REQUEST_CHANGES for critical finding
-    const reviewCall = axios.post.mock.calls.find(
+    const reviewCall = transport.mock.calls.find(
       (call) => typeof call[0] === 'string' && call[0].includes('reviews/submit')
     );
     expect(reviewCall).toBeTruthy();
@@ -1172,7 +1152,7 @@ describe('PR Analysis Orchestrator — pipeline', () => {
     expect(reviewCall[1].body).toContain('1 of 1 annotated inline');
     expect(reviewCall[1].body).not.toContain('**Fix:** Replace eval/exec with safe alternatives.');
 
-    const inlineCall = axios.post.mock.calls.find(
+    const inlineCall = transport.mock.calls.find(
       (call) => typeof call[0] === 'string' && call[0].includes('comments/inline')
     );
     expect(inlineCall).toBeTruthy();
@@ -1192,16 +1172,16 @@ describe('PR Analysis Orchestrator — pipeline', () => {
       { pattern: '/check-runs', data: { check_run_id: 2 } },
     ];
 
-    axios.post.mockImplementation((url) => {
+    transport.mockImplementation((operation) => {
       for (const route of routes) {
-        if (url.includes(route.pattern)) {
-          return Promise.resolve({ data: route.data });
+        if (operation.includes(route.pattern)) {
+          return Promise.resolve(route.data);
         }
       }
-      if (url.includes('reviews/submit') || url.includes('comments/inline')) {
+      if (operation.includes('reviews/submit') || operation.includes('comments/inline')) {
         return Promise.reject(new Error('502 Bad Gateway'));
       }
-      return Promise.resolve({ data: {} });
+      return Promise.resolve({});
     });
 
     pool.query
@@ -1238,7 +1218,7 @@ describe('PR Analysis Orchestrator — pipeline', () => {
       title: 'SQL injection via OpenGrep',
     };
 
-    setupAxiosMocks([
+    setupTransportMocks([
       { pattern: '/pulls/files', data: { files: [{ path: 'test_vuln.js', patch: '@@ -0,0 +1,2 @@\n+const existing = true;\n+eval(req.body.code);', additions: 2 }] } },
       { pattern: '/files/content', data: { files: [{ path: 'test_vuln.js', content: 'const existing = true;\neval(req.body.code);\n' }] } },
       { pattern: '/tier1', data: { findings: [FINDING], tier: 1 } },
@@ -1263,7 +1243,7 @@ describe('PR Analysis Orchestrator — pipeline', () => {
     await flushAsync();
 
     // Review should be posted at least twice (once for tier1, once for tier2)
-    const reviewCalls = axios.post.mock.calls.filter(
+    const reviewCalls = transport.mock.calls.filter(
       (call) => typeof call[0] === 'string' && call[0].includes('reviews/submit')
     );
     expect(reviewCalls).toHaveLength(1);
@@ -1289,7 +1269,7 @@ describe('PR Analysis Orchestrator — pipeline', () => {
       remediation_patch: 'db.query("SELECT * FROM users WHERE id = ?", [userId]);',
     };
 
-    setupAxiosMocks([
+    setupTransportMocks([
       { pattern: '/pulls/files', data: { files: [{ path: 'test_vuln.js', patch: '@@ -0,0 +1,2 @@\n+const existing = true;\n+db.query("SELECT * FROM users WHERE id = " + userId);', additions: 2 }] } },
       { pattern: '/files/content', data: { files: [{ path: 'test_vuln.js', content: 'const existing = true;\ndb.query("SELECT * FROM users WHERE id = " + userId);\n' }] } },
       { pattern: '/tier1', data: { findings: [tier1Finding], tier: 1 } },
@@ -1314,14 +1294,14 @@ describe('PR Analysis Orchestrator — pipeline', () => {
     });
     await flushAsync();
 
-    const reviewCalls = axios.post.mock.calls.filter(
+    const reviewCalls = transport.mock.calls.filter(
       (call) => typeof call[0] === 'string' && call[0].includes('reviews/submit')
     );
     expect(reviewCalls).toHaveLength(1);
   });
 
   test('tier2 receives enriched files with full content snapshots', async () => {
-    setupAxiosMocks([
+    setupTransportMocks([
       { pattern: '/pulls/files', data: { files: [{ path: 'src/app.js', patch: '@@ -1,0 +1,2 @@\n+const value = req.query.file;\n+fs.readFile(value);', additions: 2 }] } },
       { pattern: '/files/content', data: { files: [{ path: 'src/app.js', content: 'const value = req.query.file;\nfs.readFile(value);\n' }] } },
       { pattern: '/tier1', data: { findings: [], tier: 1 } },
@@ -1337,7 +1317,7 @@ describe('PR Analysis Orchestrator — pipeline', () => {
     });
     await flushAsync();
 
-    const tier2Call = axios.post.mock.calls.find(
+    const tier2Call = transport.mock.calls.find(
       (call) => typeof call[0] === 'string' && call[0].includes('/analyze/pr/tier2')
     );
     expect(tier2Call).toBeTruthy();
@@ -1391,7 +1371,7 @@ describe('PR Analysis Orchestrator — pipeline', () => {
       },
     };
 
-    setupAxiosMocks([
+    setupTransportMocks([
       { pattern: '/pulls/files', data: { files: [{ path: 'src/download.js', patch: '@@ -1,0 +1,2 @@\n+const file = req.query.file;\n+fs.readFile(file);', additions: 2 }] } },
       { pattern: '/files/content', data: { files: [{ path: 'src/download.js', content: 'const file = req.query.file;\nfs.readFile(file);\n' }] } },
       { pattern: '/tier1', data: { findings: [], tier: 1 } },
@@ -1459,7 +1439,7 @@ describe('PR Analysis Orchestrator — pipeline', () => {
       },
     };
 
-    setupAxiosMocks([
+    setupTransportMocks([
       { pattern: '/pulls/files', data: { files: [{ path: 'src/app.js', patch: '@@ -1,0 +1,2 @@\n+const value = req.query.file;\n+eval(value);', additions: 2 }] } },
       { pattern: '/files/content', data: { files: [{ path: 'src/app.js', content: 'const value = req.query.file;\neval(value);\n' }] } },
       { pattern: '/tier1', data: { findings: [], tier: 1 } },

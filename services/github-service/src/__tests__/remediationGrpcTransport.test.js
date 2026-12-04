@@ -1,6 +1,6 @@
-// W10 requires the remediation operations to behave identically over the internal HTTP
-// routes and over gRPC. Both transports are driven here against the same mocked
-// operations module, so a divergence in payload shape or result mapping fails the build.
+// gRPC is the only transport for the internal GitHub operations. Each handler is driven
+// here against a mocked operations module, so a change in the payload it builds or in
+// how it maps a result or a refusal fails the build.
 const OPERATION_NAMES = [
   'createCheckRun',
   'createRemediationCheckRun',
@@ -51,7 +51,6 @@ jest.mock('../services/githubInternalOperations', () => {
 
 const operations = require('../services/githubInternalOperations');
 const githubPb = require('../grpc/generated/github_pb');
-const internalRouter = require('../routes/internal');
 const { githubService } = require('../github_grpc_server');
 
 const head = 'a'.repeat(40);
@@ -86,32 +85,9 @@ function buildEnvelope() {
   return envelope;
 }
 
-function findRouteHandler(path) {
-  const layer = internalRouter.stack.find(
-    (entry) => entry.route && entry.route.path === path && entry.route.methods.post
-  );
-  return layer.route.stack[layer.route.stack.length - 1].handle;
-}
-
-function createRes() {
-  return {
-    statusCode: 200,
-    body: null,
-    status(code) {
-      this.statusCode = code;
-      return this;
-    },
-    json(payload) {
-      this.body = payload;
-      return this;
-    },
-  };
-}
-
 const cases = [
   {
     name: 'comment',
-    path: '/github/remediation/comment',
     rpc: 'publishRemediationComment',
     operation: 'publishRemediationComment',
     body: { ...envelopeBody, external_id: 'report-0001', body: 'Applied 1 fix. Remaining open findings: 0.' },
@@ -134,7 +110,6 @@ const cases = [
   },
   {
     name: 'snapshot',
-    path: '/github/remediation/snapshot',
     rpc: 'snapshotRemediation',
     operation: 'fetchRemediationSnapshot',
     body: { ...envelopeBody, finding_paths: ['src/app.js'] },
@@ -152,7 +127,7 @@ const cases = [
       base_sha: base,
       omitted_source_paths: ['src/other.js'],
       // A finding source the immutable tree does not carry is reported per path rather
-      // than raised as an error, so both transports must carry the skip list.
+      // than raised as an error, so the response must carry the skip list.
       skipped: [{ path: 'TestVuln.cs', code: 'affected_source_missing',
         message: 'The finding source is unsupported or missing from the immutable tree.' }],
     },
@@ -172,7 +147,6 @@ const cases = [
   },
   {
     name: 'check-run',
-    path: '/github/remediation/check-run',
     rpc: 'createRemediationCheckRun',
     operation: 'createRemediationCheckRun',
     body: {
@@ -218,7 +192,6 @@ const cases = [
   },
   {
     name: 'finding-fixes',
-    path: '/github/remediation/finding-fixes',
     rpc: 'publishFindingFixSections',
     operation: 'publishFindingFixSections',
     body: {
@@ -302,7 +275,7 @@ beforeEach(() => {
   jest.clearAllMocks();
 });
 
-test('the operations module exposes every function both transports dispatch to', () => {
+test('the operations module exposes every function the gRPC handlers dispatch to', () => {
   for (const name of OPERATION_NAMES) {
     expect(typeof require('../services/githubInternalOperations')[name]).toBe('function');
   }
@@ -323,46 +296,36 @@ test('no transport exposes an operation that writes to a repository', () => {
   }
 });
 
-test.each(cases)('$name reaches the same operation with the same payload over HTTP and gRPC', async (testCase) => {
+test.each(cases)('$name reaches its operation with the expected payload over gRPC', async (testCase) => {
   operations[testCase.operation].mockResolvedValue(testCase.result);
 
-  const res = createRes();
-  await findRouteHandler(testCase.path)({ body: testCase.body }, res);
   const grpcResponse = await callGrpc(testCase.rpc, testCase.request());
 
-  expect(operations[testCase.operation]).toHaveBeenCalledTimes(2);
-  const [httpPayload, grpcPayload] = operations[testCase.operation].mock.calls.map(([payload]) => payload);
-  expect(grpcPayload).toEqual(httpPayload);
-  expect(res.statusCode).toBe(200);
-  expect(res.body).toEqual(testCase.result);
-  expect(testCase.read(grpcResponse)).toEqual(res.body);
+  expect(operations[testCase.operation]).toHaveBeenCalledTimes(1);
+  expect(operations[testCase.operation].mock.calls[0][0]).toEqual(testCase.body);
+  expect(testCase.read(grpcResponse)).toEqual(testCase.result);
 });
 
-test.each(cases)('$name maps an operation refusal to a transport-specific failure on both paths', async (testCase) => {
+test.each(cases)('$name maps an operation refusal to FAILED_PRECONDITION with the original status', async (testCase) => {
   const { OperationError } = require('../services/githubInternalOperations');
   operations[testCase.operation].mockRejectedValue(new OperationError('Remediation action is superseded', 409));
 
-  const res = createRes();
-  await findRouteHandler(testCase.path)({ body: testCase.body }, res);
-  expect(res.statusCode).toBe(409);
-  expect(res.body.error).toBe('Remediation action is superseded');
-
-  await expect(callGrpc(testCase.rpc, testCase.request())).rejects.toMatchObject({
+  const error = await callGrpc(testCase.rpc, testCase.request()).then(
+    () => { throw new Error('expected a rejection'); },
+    (rejection) => rejection
+  );
+  expect(error).toMatchObject({
     code: 9,
     message: 'Remediation action is superseded',
   });
+  expect(error.metadata.get('x-operation-status')).toEqual(['409']);
 });
 
 // Retiring an inline comment is an analysis operation, not a remediation one, so it carries
-// no consent envelope and has no place in the cases above. It is driven over both transports
-// for the same reason they are: production speaks gRPC, and an operation that worked only
-// over HTTP would be an operation that never ran.
-test('retiring inline comments reaches the same operation with the same payload over HTTP and gRPC', async () => {
+// no consent envelope and has no place in the cases above.
+test('retiring inline comments reaches its operation with the expected payload over gRPC', async () => {
   operations.retireInlineComments.mockResolvedValue({ retired: 2, kept: 1 });
   const body = { owner: 'owner', repo: 'repo', pr_number: 9, installation_id: 41, fingerprints: ['fp-one', 'fp-two'] };
-
-  const res = createRes();
-  await findRouteHandler('/github/comments/retire')({ body }, res);
 
   const request = new githubPb.RetireInlineCommentsRequest();
   request.setOwner('owner');
@@ -372,8 +335,7 @@ test('retiring inline comments reaches the same operation with the same payload 
   request.setFingerprintsList(['fp-one', 'fp-two']);
   const grpcResponse = await callGrpc('retireInlineComments', request);
 
-  const [httpPayload, grpcPayload] = operations.retireInlineComments.mock.calls.map(([payload]) => payload);
-  expect(grpcPayload).toEqual(httpPayload);
-  expect(res.body).toEqual({ retired: 2, kept: 1 });
-  expect({ retired: grpcResponse.getRetired(), kept: grpcResponse.getKept() }).toEqual(res.body);
+  expect(operations.retireInlineComments).toHaveBeenCalledTimes(1);
+  expect(operations.retireInlineComments.mock.calls[0][0]).toEqual(body);
+  expect({ retired: grpcResponse.getRetired(), kept: grpcResponse.getKept() }).toEqual({ retired: 2, kept: 1 });
 });

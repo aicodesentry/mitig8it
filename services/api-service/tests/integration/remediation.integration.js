@@ -25,7 +25,6 @@ process.env.REMEDIATION_GENERATE_ENABLED = 'true';
 process.env.REMEDIATION_PUBLISH_ENABLED = 'true';
 process.env.REMEDIATION_SERVICE_URL = 'http://repair.invalid';
 process.env.REMEDIATION_SERVICE_INTERNAL_SECRET = 'repair-secret';
-process.env.GITHUB_SERVICE_URL = 'http://github.invalid';
 process.env.GITHUB_SERVICE_INTERNAL_SECRET = 'github-secret';
 process.env.REMEDIATION_SANDBOX_IMAGE_DIGEST = 'sha256:integration';
 process.env.REMEDIATION_VERIFICATION_CHECKS_JSON = '["unit"]';

@@ -6,7 +6,7 @@
   "scripts": {
     "lint": "eslint \"src/**/*.js\"",
     "test": "jest --detectOpenHandles",
-    "test:remediation": "jest --runInBand src/__tests__/remediationOperations.test.js src/__tests__/internalRoutes.test.js",
+    "test:remediation": "jest --runInBand src/__tests__/remediationOperations.test.js src/__tests__/internalOperations.test.js",
     "start": "node src/index.js",
     "dev": "nodemon src/index.js"
   },

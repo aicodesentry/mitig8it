@@ -1,36 +1,33 @@
-jest.mock('axios', () => ({ create: jest.fn() }));
+jest.mock('../src/clients/githubGrpcClient', () => ({
+  GitHubGrpcClient: jest.fn(function GitHubGrpcClient(target) {
+    this.target = target;
+    this.snapshotRemediation = jest.fn(async () => ({ ok: true }));
+  }),
+}));
 
-const axios = require('axios');
+const { GitHubGrpcClient } = require('../src/clients/githubGrpcClient');
 const { GitHubRemediationClient } = require('../src/services/githubRemediationClient');
-
-let instance;
 
 beforeEach(() => {
   jest.clearAllMocks();
-  instance = { post: jest.fn(async () => ({ data: { ok: true } })) };
-  axios.create.mockReturnValue(instance);
   process.env.GITHUB_SERVICE_INTERNAL_SECRET = 'internal-secret';
-  delete process.env.INTERNAL_SERVICE_TRANSPORT;
 });
 
 afterEach(() => {
-  delete process.env.GITHUB_SERVICE_URL;
+  delete process.env.GITHUB_GRPC_URL;
   delete process.env.GITHUB_SERVICE_INTERNAL_SECRET;
 });
 
-test('the REST path carries the internal secret header and nothing else for auth', async () => {
-  process.env.GITHUB_SERVICE_URL = 'http://github:8081/';
+test('the client reaches the adapter through the gRPC client at GITHUB_GRPC_URL', async () => {
+  process.env.GITHUB_GRPC_URL = 'github:8080';
   const client = new GitHubRemediationClient();
-  await client.snapshot({ pull_number: 1 });
-  const config = axios.create.mock.calls[0][0];
-  expect(config.baseURL).toBe('http://github:8081');
-  expect(config.headers['x-internal-secret']).toBe('internal-secret');
-  expect(config.headers.Authorization).toBeUndefined();
-  expect(instance.post).toHaveBeenCalledWith('/internal/github/remediation/snapshot', { pull_number: 1 });
+  await expect(client.snapshot({ pull_number: 1 })).resolves.toEqual({ ok: true });
+  expect(GitHubGrpcClient).toHaveBeenCalledWith('github:8080');
+  expect(GitHubGrpcClient.mock.instances[0].snapshotRemediation).toHaveBeenCalledWith({ pull_number: 1 });
 });
 
-test('the REST path refuses to start without a secret', () => {
-  process.env.GITHUB_SERVICE_URL = 'http://github:8081';
+test('the client refuses to start without a secret', () => {
   delete process.env.GITHUB_SERVICE_INTERNAL_SECRET;
   expect(() => new GitHubRemediationClient()).toThrow('GitHub remediation dependency is not configured');
+  expect(GitHubGrpcClient).not.toHaveBeenCalled();
 });

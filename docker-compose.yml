@@ -79,8 +79,9 @@ services:
       <<: *remediation-api-env
       PORT: 3000
       DATABASE_URL: postgresql://dev:${POSTGRES_PASSWORD:-devpass123}@postgres:5432/codesentry
-      ANALYSIS_SERVICE_URL: http://analysis-service:8001
-      GITHUB_SERVICE_URL: http://github-service:3002
+      # api-service reaches github-service and analysis-service over gRPC only.
+      GITHUB_GRPC_URL: github-service:50051
+      ANALYSIS_GRPC_URL: analysis-service:50052
       # Background progress belongs to api-worker, not to the request path.
       REMEDIATION_WORKER_ENABLED: "false"
     depends_on:
@@ -108,8 +109,9 @@ services:
       <<: *remediation-api-env
       PORT: 3000
       DATABASE_URL: postgresql://dev:${POSTGRES_PASSWORD:-devpass123}@postgres:5432/codesentry
-      ANALYSIS_SERVICE_URL: http://analysis-service:8001
-      GITHUB_SERVICE_URL: http://github-service:3002
+      # api-service reaches github-service and analysis-service over gRPC only.
+      GITHUB_GRPC_URL: github-service:50051
+      ANALYSIS_GRPC_URL: analysis-service:50052
       REMEDIATION_WORKER_ENABLED: "true"
     depends_on:
       postgres:
@@ -130,9 +132,13 @@ services:
     env_file: [.env]
     expose:
       - "3002"
+      - "50051"
     environment:
       # Overrides: docker-internal hostnames, ports, and secret alias
       PORT: 3002
+      # HTTP on 3002 serves webhooks and health; gRPC on 50051 serves api-service.
+      ENABLE_GRPC_SERVER: "true"
+      GITHUB_GRPC_PORT: 50051
       DATABASE_URL: postgresql://dev:${POSTGRES_PASSWORD:-devpass123}@postgres:5432/codesentry
       # Alias: github-service expects WEBHOOK_SECRET, root .env uses GITHUB_WEBHOOK_SECRET
       WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET:-dev-webhook-secret}
@@ -153,10 +159,14 @@ services:
     env_file: [.env]
     expose:
       - "8001"
+      - "50052"
     environment:
       # Override: port
       PORT: 8001
-    command: uvicorn main:app --app-dir src --host 0.0.0.0 --port 8001 --reload
+      ANALYSIS_GRPC_PORT: 50052
+    # gRPC on 50052 serves api-service. HTTP on 8001 stays for the remediation
+    # static-assertion check, the benchmarks and scripts/e2e-happy-path.sh.
+    command: sh -c "python src/analysis_grpc_server.py & exec uvicorn main:app --app-dir src --host 0.0.0.0 --port 8001 --reload"
     volumes:
       - ./services/analysis-service:/app
     networks:

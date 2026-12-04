@@ -1,6 +1,7 @@
-const axios = require('axios');
+const mockGrpc = require('./helpers/grpcClientMocks');
 
-jest.mock('axios');
+jest.mock('../src/clients/githubGrpcClient', () => mockGrpc.githubModule);
+jest.mock('../src/clients/analysisGrpcClient', () => mockGrpc.analysisModule);
 jest.mock('../src/db/repositories', () => ({
   getProfile: jest.fn().mockResolvedValue({ profile_status: 'ready', profile_data: {} }),
   queueUrgentProfiling: jest.fn(),
@@ -34,15 +35,17 @@ function flushAsync() {
   return new Promise((resolve) => setTimeout(resolve, 300));
 }
 
-function setupAxiosMocks(routes) {
-  axios.post.mockImplementation((url) => {
+const { transport } = mockGrpc;
+
+function setupTransportMocks(routes) {
+  transport.mockImplementation((operation) => {
     for (const route of routes) {
-      if (url.includes(route.pattern)) {
+      if (operation.includes(route.pattern)) {
         if (route.error) return Promise.reject(route.error);
-        return Promise.resolve({ data: route.data });
+        return Promise.resolve(route.data);
       }
     }
-    return Promise.resolve({ data: {} });
+    return Promise.resolve({});
   });
 }
 
@@ -63,10 +66,7 @@ async function gaugeValue(metric) {
 
 beforeEach(() => {
   jest.clearAllMocks();
-  process.env.GITHUB_SERVICE_URL = 'http://github-service:3002';
   process.env.GITHUB_SERVICE_INTERNAL_SECRET = 'test-secret';
-  process.env.ANALYSIS_SERVICE_URL = 'http://analysis-service:8001';
-  delete process.env.INTERNAL_SERVICE_TRANSPORT;
 });
 
 describe('analysis run metrics', () => {
@@ -87,7 +87,7 @@ describe('analysis run metrics', () => {
     const startedBefore = await counterValue(analysisMetrics.runsStarted, { trigger: 'webhook' });
     const completedBefore = await counterValue(analysisMetrics.runsCompleted);
 
-    setupAxiosMocks([
+    setupTransportMocks([
       { pattern: '/pulls/files', data: { files: [{ path: 'src/app.js', patch: '@@ -1 +1 @@\n+eval(x)', additions: 1, deletions: 0, status: 'modified', content: 'eval(x)\n' }] } },
       { pattern: '/files/content', data: { files: [{ path: 'src/app.js', content: 'eval(x)\n' }] } },
       { pattern: '/tier1', data: { findings: [] } },
@@ -124,7 +124,7 @@ describe('analysis run metrics', () => {
   test('an unreachable GitHub service counts a failure under the infrastructure reason', async () => {
     const before = await counterValue(analysisMetrics.runsFailed, { reason: 'infrastructure' });
 
-    axios.post.mockRejectedValue(Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }));
+    transport.mockRejectedValue(Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }));
     pool.query.mockResolvedValue({ rowCount: 1, rows: [] });
 
     const { triggerAnalysisJob } = require('../src/services/prAnalysisOrchestrator');

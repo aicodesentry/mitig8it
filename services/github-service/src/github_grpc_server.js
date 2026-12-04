@@ -99,7 +99,7 @@ const standardHealthHandlers = {
 
 // gRPC has one FAILED_PRECONDITION for the 409 and 422 the operations distinguish, and
 // callers branch on that difference. The originating status therefore travels in
-// trailing metadata so the gRPC client can rebuild the exact error the HTTP path raises.
+// trailing metadata so the gRPC client can rebuild the exact error the operation raised.
 function operationStatusMetadata(statusCode) {
   if (!Number.isInteger(statusCode)) {
     return undefined;
@@ -229,8 +229,8 @@ function unary(handler, buildResponse) {
   };
 }
 
-// Remediation gRPC parity. Every handler converts its typed request into the exact
-// payload shape the internal HTTP routes pass, so both transports run one code path.
+// Remediation handlers. Each one converts its typed request into the plain payload
+// object the shared operation functions take.
 function fromRemediationEnvelope(envelope) {
   if (!envelope) return {};
   return {

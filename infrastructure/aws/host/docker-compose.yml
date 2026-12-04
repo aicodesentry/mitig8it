@@ -39,11 +39,8 @@ services:
       GITHUB_APP_SLUG: mitig8it
       # Migrations run in deploy.sh with the migration credential, never at boot.
       AUTO_MIGRATE: "false"
-      INTERNAL_SERVICE_TRANSPORT: grpc
       GITHUB_GRPC_URL: github:8080
       ANALYSIS_GRPC_URL: analysis:8080
-      GITHUB_SERVICE_URL: http://github:8080
-      ANALYSIS_SERVICE_URL: http://analysis:8080
       REMEDIATION_SERVICE_URL: http://remediation:8002
       REMEDIATION_ENABLED: "false"
       REMEDIATION_WORKER_INPROCESS: "false"
