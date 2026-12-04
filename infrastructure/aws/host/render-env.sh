@@ -2,7 +2,7 @@
 # Writes /opt/mitig8it/env/<svc>.env from SSM SecureStrings under /mitig8it/prod/<svc>/.
 # Values never touch argv, stdout or logs. Run as root on the host (instance role).
 #
-# Usage: render-env.sh [svc ...]   (default: api github analysis remediation caddy)
+# Usage: render-env.sh [svc ...]   (default: api github analysis caddy)
 set -euo pipefail
 
 REGION="${AWS_REGION:-us-east-2}"
@@ -16,7 +16,6 @@ required_for() {
     api) echo "JWT_SECRET ENCRYPTION_KEY DATABASE_URL GITHUB_APP_ID GITHUB_APP_PRIVATE_KEY GITHUB_WEBHOOK_SECRET GITHUB_CLIENT_ID GITHUB_CLIENT_SECRET GITHUB_SERVICE_INTERNAL_SECRET ANALYSIS_SERVICE_INTERNAL_SECRET REMEDIATION_SERVICE_INTERNAL_SECRET" ;;
     github) echo "GITHUB_APP_ID GITHUB_APP_PRIVATE_KEY GITHUB_SERVICE_INTERNAL_SECRET WEBHOOK_SECRET" ;;
     analysis) echo "GEMINI_API_KEY ANALYSIS_SERVICE_INTERNAL_SECRET" ;;
-    remediation) echo "REMEDIATION_SERVICE_INTERNAL_SECRET" ;;  # REPAIR_LLM_* optional: unset means the repair loop abstains
     *) echo "unknown service: $1" >&2; return 1 ;;
   esac
 }
@@ -88,7 +87,7 @@ render() {
 main() {
   local services=("$@")
   if [ "${#services[@]}" -eq 0 ]; then
-    services=(api github analysis remediation caddy)
+    services=(api github analysis caddy)
   fi
   umask 077
   install -d -m 700 -o root -g root "$ENV_DIR"

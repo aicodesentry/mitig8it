@@ -40,10 +40,10 @@ GitHub webhooks reach `api.mitig8it.com` directly.
 
 ### Remediation does not run in production
 
-The remediation image is built and pushed, but its compose service is in the opt-in
-`remediation` profile and `deploy.sh` does not start it. The service refuses
+The remediation service is not built, deployed or configured on AWS. It refuses
 `SANDBOX_DRIVER=local` in production, and AWS has no isolated sandbox for repository checks.
-The API runs with `REMEDIATION_ENABLED=false`, so nothing calls it.
+The API runs with `REMEDIATION_ENABLED=false`. Adding it back needs an isolated sandbox driver
+first; the `mitig8it/remediation-service` ECR repository is kept for that.
 
 ## Release flow
 

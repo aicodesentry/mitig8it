@@ -71,7 +71,6 @@ function getPolicy() {
   const allowedRuleFamilies = Array.isArray(declaredFamilies)
     ? declaredFamilies.filter((family) => typeof family === 'string' && family)
     : [...DEFAULT_POLICY.allowed_rule_families];
-  const protectedBranchPatterns = jsonEnv('REMEDIATION_PROTECTED_BRANCH_PATTERNS_JSON');
   const sandboxImage = process.env.REMEDIATION_SANDBOX_IMAGE_DIGEST;
   return {
     ...DEFAULT_POLICY,
@@ -86,8 +85,6 @@ function getPolicy() {
     require_generated_regression_test: requireGeneratedTest,
     run_repository_tests: flagEnv('REMEDIATION_RUN_REPOSITORY_TESTS'),
     allowed_rule_families: allowedRuleFamilies,
-    // Default allow: an empty or absent list never blocks a branch.
-    protected_branch_patterns: Array.isArray(protectedBranchPatterns) ? protectedBranchPatterns.filter((p) => typeof p === 'string' && p) : [],
     input_usd_per_million_tokens: Number(process.env.REMEDIATION_INPUT_USD_PER_MILLION_TOKENS),
     output_usd_per_million_tokens: Number(process.env.REMEDIATION_OUTPUT_USD_PER_MILLION_TOKENS),
     repair_service_configured: Boolean(process.env.REMEDIATION_SERVICE_URL && process.env.REMEDIATION_SERVICE_INTERNAL_SECRET && process.env.GITHUB_SERVICE_INTERNAL_SECRET && sandboxImage && Array.isArray(verificationChecks) && Array.isArray(allowedRuleFamilies) && Number.isFinite(Number(process.env.REMEDIATION_INPUT_USD_PER_MILLION_TOKENS)) && Number.isFinite(Number(process.env.REMEDIATION_OUTPUT_USD_PER_MILLION_TOKENS))),
@@ -236,23 +233,12 @@ function repairMemoryExpiryDays() {
   return Number.isInteger(configured) && configured > 0 ? configured : DEFAULT_POLICY.repair_memory_expiry_days;
 }
 
-function branchAllowed(branch) {
-  const patterns = getPolicy().protected_branch_patterns;
-  if (!patterns.length || typeof branch !== 'string' || !branch) return true;
-  return !patterns.some((pattern) => matchesBranchPattern(pattern, branch));
-}
-
-function matchesBranchPattern(pattern, branch) {
-  const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.');
-  return new RegExp(`^${escaped}$`).test(branch);
-}
-
 module.exports = {
   DEFAULT_POLICY, STAGE_SEQUENCE, getPolicy, capabilities, capabilityReasons, capabilityReport,
   assertGenerateEnabled, assertPublishEnabled,
   // Retained name so existing callers keep the same behaviour.
   assertGenerationEnabled: assertGenerateEnabled,
-  stageEstimate, branchAllowed, repairMemoryExpiryDays,
+  stageEstimate, repairMemoryExpiryDays,
   PRODUCTION_VERIFICATION_LEVEL, ISOLATED_JOB_VERIFICATION_LEVEL,
   DEVELOPMENT_VERIFICATION_LEVEL, STATIC_ASSERTION_VERIFICATION_LEVEL, VERIFICATION_LEVEL_ORDER,
   allowDevelopmentVerification, allowIsolatedJobVerification, allowStaticAssertionVerification,
