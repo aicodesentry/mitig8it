@@ -53,7 +53,9 @@ Releases are manual. Run the `Deploy AWS` workflow (`.github/workflows/deploy-aw
 
 1. `verify-ci` resolves the ref to a full SHA and stops unless a `CI` run for that exact
    commit on `main` succeeded.
-2. `build-images` checks the quality evidence gate, builds the four images for
+2. `build-images` checks the quality evidence gate in compatibility mode (the rule-quality
+   gate must pass; legacy rules without independent evidence may ship), prints the strict
+   result without enforcing it, builds the four images for
    `linux/amd64`, and pushes them to ECR tagged with the full SHA.
 3. `deploy-backend` uploads `infrastructure/aws/host/` to the deploy bucket, then uses SSM
    Run Command to run `/opt/mitig8it/deploy.sh <sha>` on the instance. `deploy.sh`:
