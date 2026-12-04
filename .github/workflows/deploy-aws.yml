@@ -99,8 +99,6 @@ jobs:
             dockerfile: Dockerfile.prod
           - service: analysis-service
             dockerfile: Dockerfile.prod
-          - service: remediation-service
-            dockerfile: Dockerfile
     env:
       DEPLOY_SHA: ${{ needs.verify-ci.outputs.sha }}
     steps:
@@ -146,10 +144,6 @@ jobs:
       - name: Assert migrations are in the release image
         if: matrix.service == 'api-service'
         run: docker run --rm "$IMAGE" sh -c 'ls migrations/*.sql'
-
-      - name: Assert the pinned Node runtime is in the release image
-        if: matrix.service == 'remediation-service'
-        run: docker run --rm --entrypoint node "$IMAGE" --version
 
       - name: Push image
         run: docker push "$IMAGE"

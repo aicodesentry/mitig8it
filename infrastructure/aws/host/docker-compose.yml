@@ -41,7 +41,8 @@ services:
       AUTO_MIGRATE: "false"
       GITHUB_GRPC_URL: github:8080
       ANALYSIS_GRPC_URL: analysis:8080
-      REMEDIATION_SERVICE_URL: http://remediation:8002
+      # No remediation service runs on AWS: there is no isolated sandbox, and the
+      # service refuses its local driver in production.
       REMEDIATION_ENABLED: "false"
       REMEDIATION_WORKER_INPROCESS: "false"
       REMEDIATION_WORKER_ENABLED: "false"
@@ -122,50 +123,6 @@ services:
         <<: *awslogs
         awslogs-stream: analysis
 
-  # Opt-in. The service refuses SANDBOX_DRIVER=local in production by design, and
-  # AWS has no isolated sandbox yet (GCP used a Cloud Run Job). The API runs with
-  # REMEDIATION_ENABLED=false, so nothing calls this. Start it only once an
-  # isolated driver exists: COMPOSE_PROFILES=remediation.
-  remediation:
-    <<: *common
-    profiles: ["remediation"]
-    image: ${ECR_REGISTRY}/mitig8it/remediation-service:${IMAGE_TAG}
-    env_file:
-      - ./env/remediation.env
-    environment:
-      DEPLOY_ENVIRONMENT: production
-      OTEL_SERVICE_NAME: remediation-service
-      REMEDIATION_EXECUTION_BACKEND: local
-      REMEDIATION_LOCAL_STATE_DIR: /var/lib/remediation
-      REMEDIATION_WORKER_INPROCESS: "true"
-      REMEDIATION_WORKER_POLL_SECONDS: "2"
-      SANDBOX_BROKER_MODE: inprocess
-      # No isolation: never set either ATTESTED flag to true on this host.
-      SANDBOX_DRIVER: local
-      SANDBOX_LOCAL_WORKSPACE_ROOT: /tmp/sandbox
-      SANDBOX_NETWORK_POLICY_ATTESTED: "false"
-      SANDBOX_NODE_LIMITS_ATTESTED: "false"
-    cap_drop:
-      - ALL
-    volumes:
-      - remediation_data:/var/lib/remediation
-    mem_limit: 384m
-    healthcheck:
-      test:
-        - CMD
-        - python
-        - -c
-        - "import sys,urllib.request;sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8002/health',timeout=3).status==200 else 1)"
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 20s
-    logging:
-      driver: awslogs
-      options:
-        <<: *awslogs
-        awslogs-stream: remediation
-
   caddy:
     <<: *common
     image: caddy:2.8.4-alpine
@@ -203,6 +160,5 @@ networks:
     driver: bridge
 
 volumes:
-  remediation_data:
   caddy_data:
   caddy_config:

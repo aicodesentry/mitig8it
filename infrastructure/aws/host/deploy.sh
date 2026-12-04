@@ -23,7 +23,7 @@ ECR_REGISTRY="${ECR_REGISTRY:-219244752688.dkr.ecr.${REGION}.amazonaws.com}"
 APP_DIR="${APP_DIR:-/opt/mitig8it}"
 SSM_PREFIX="${SSM_PREFIX:-/mitig8it/prod}"
 HEALTH_TIMEOUT="${HEALTH_TIMEOUT:-300}"
-SERVICES=(github analysis api caddy)  # remediation is an opt-in compose profile
+SERVICES=(github analysis api caddy)
 
 export AWS_REGION="$REGION"
 cd "$APP_DIR"
