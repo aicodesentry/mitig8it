@@ -2,13 +2,11 @@
 # Run by deploy.sh from /opt/mitig8it. Only Caddy publishes ports.
 #
 # Interpolated from --env-file host.env and release.env:
-#   ECR_REGISTRY, IMAGE_TAG, API_HOST, API_HOST_ALT, APEX_HOST, FRONTEND_URL
+#   ECR_REGISTRY, IMAGE_TAG, API_HOST, APEX_HOST, FRONTEND_URL
 # Secrets come from env/<svc>.env, written by render-env.sh from SSM.
 #
-# Internal calls are plaintext gRPC on the private compose network. The API only
-# fetches a Cloud Run identity token on TLS channels or when an *_AUDIENCE is set,
-# so GRPC_TRANSPORT_TLS=false and empty audiences below keep it off the metadata
-# server. Values set here override anything in env/<svc>.env.
+# Internal calls are plaintext gRPC on the private compose network, authenticated
+# with the shared internal secret. Values set here override env/<svc>.env.
 
 name: mitig8it
 
@@ -41,19 +39,12 @@ services:
       GITHUB_APP_SLUG: mitig8it
       # Migrations run in deploy.sh with the migration credential, never at boot.
       AUTO_MIGRATE: "false"
-      METRICS_LOOPBACK_ENABLED: "false"
       INTERNAL_SERVICE_TRANSPORT: grpc
-      GRPC_TRANSPORT_TLS: "false"
       GITHUB_GRPC_URL: github:8080
       ANALYSIS_GRPC_URL: analysis:8080
-      GITHUB_GRPC_AUDIENCE: ""
-      ANALYSIS_GRPC_AUDIENCE: ""
-      GITHUB_SERVICE_AUDIENCE: ""
-      # http:// on purpose: an https URL would be turned into an identity token audience.
       GITHUB_SERVICE_URL: http://github:8080
       ANALYSIS_SERVICE_URL: http://analysis:8080
       REMEDIATION_SERVICE_URL: http://remediation:8002
-      REMEDIATION_SERVICE_AUDIENCE: ""
       REMEDIATION_ENABLED: "false"
       REMEDIATION_WORKER_INPROCESS: "false"
       REMEDIATION_WORKER_ENABLED: "false"
@@ -185,7 +176,6 @@ services:
       - ./env/caddy.env
     environment:
       API_HOST: ${API_HOST:?API_HOST is required}
-      API_HOST_ALT: ${API_HOST_ALT:?API_HOST_ALT is required}
       APEX_HOST: ${APEX_HOST:?APEX_HOST is required}
       FRONTEND_URL: ${FRONTEND_URL:?FRONTEND_URL is required}
     ports:

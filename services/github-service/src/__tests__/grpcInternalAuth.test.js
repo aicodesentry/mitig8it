@@ -73,7 +73,7 @@ test('duplicate secrets are rejected rather than choosing a credential', async (
   expect(operations.fetchPullRequestFiles).not.toHaveBeenCalled();
 });
 
-test('Cloud Run identity metadata alone does not authorize an application call', async () => {
+test('a bearer identity header without the internal secret does not authorize an application call', async () => {
   const metadata = new grpc.Metadata();
   metadata.set('x-serverless-authorization', 'Bearer ingress-token');
   await expect(call('fetchPullRequestFiles', metadata)).rejects.toMatchObject({
@@ -104,7 +104,7 @@ test('an unconfigured server fails closed even for an otherwise valid credential
   expect(operations.fetchPullRequestFiles).not.toHaveBeenCalled();
 });
 
-test('the standard Cloud Run health probe remains available without a secret', async () => {
+test('the standard gRPC health probe remains available without a secret', async () => {
   delete process.env.GITHUB_SERVICE_INTERNAL_SECRET;
   const healthClient = new grpc.Client(`127.0.0.1:${port}`, grpc.credentials.createInsecure());
   try {

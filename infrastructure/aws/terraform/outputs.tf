@@ -8,10 +8,6 @@ output "elastic_ip" {
   value       = aws_eip.host.public_ip
 }
 
-output "api_host_sslip" {
-  description = "Hostname for the API until a custom domain exists. Caddy gets a certificate for it."
-  value       = "${aws_eip.host.public_ip}.sslip.io"
-}
 
 output "ecr_repository_urls" {
   description = "ECR repository URLs keyed by repository name."
@@ -49,14 +45,14 @@ output "log_group" {
 }
 
 output "frontend_url" {
-  description = "Public URL of the frontend (CloudFront default domain)."
-  value       = "https://${aws_cloudfront_distribution.frontend.domain_name}"
+  description = "Public URL of the frontend."
+  value       = "https://${var.frontend_domain}"
 }
 
 output "frontend_cert_validation_record" {
-  description = "Add this CNAME at the DNS host to validate the frontend certificate."
-  value = var.frontend_domain == null ? null : [
-    for o in aws_acm_certificate.frontend[0].domain_validation_options : {
+  description = "CNAME that validates the frontend certificate; it must stay in DNS for renewals."
+  value = [
+    for o in aws_acm_certificate.frontend.domain_validation_options : {
       name  = o.resource_record_name
       type  = o.resource_record_type
       value = o.resource_record_value

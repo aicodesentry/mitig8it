@@ -102,7 +102,7 @@ describe('analysis run queue', () => {
     pool.query.mockResolvedValueOnce({ rows: [{ id: 'retry-1', auto_retry_count: 2, not_before: null }] });
 
     await expect(analysisRuns.requeueAfterTransientFailure('run-1', {
-      errorMessage: 'Metadata token request timed out',
+      errorMessage: '14 UNAVAILABLE: No connection established',
       delayMs: 60_000,
     })).resolves.toEqual({ id: 'retry-1', auto_retry_count: 2, not_before: null });
 
@@ -111,7 +111,7 @@ describe('analysis run queue', () => {
     expect(sql).toContain('INSERT INTO analysis_runs');
     expect(sql).toContain("'pending', 'auto_retry'");
     expect(sql).toContain('auto_retry_count + 1');
-    expect(params).toEqual(['run-1', 'Metadata token request timed out', 60_000]);
+    expect(params).toEqual(['run-1', '14 UNAVAILABLE: No connection established', 60_000]);
   });
 
   test('re-queue reports nothing when the run was already failed', async () => {

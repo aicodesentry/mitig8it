@@ -1,6 +1,5 @@
-# Public entry point. API_HOST is the API name (api.mitig8it.com); API_HOST_ALT is
-# the Elastic IP's sslip.io name, kept as a fallback that works without DNS.
-# FRONTEND_URL's apex is redirected to the www frontend.
+# Public entry point. API_HOST is the API name (api.mitig8it.com); APEX_HOST
+# (mitig8it.com) is redirected to FRONTEND_URL (https://www.mitig8it.com).
 # Caddy gets and renews the certificate itself; state lives in the caddy_data volume.
 #
 # Two kinds of traffic reach this host:
@@ -10,7 +9,7 @@
 # - Direct traffic, mainly GitHub webhooks. Caddy sets X-Forwarded-For to the
 #   connecting address and ignores any client-supplied value.
 
-{$API_HOST}, {$API_HOST_ALT} {
+{$API_HOST} {
 	encode gzip
 
 	@cloudfront {

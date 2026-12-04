@@ -1,8 +1,16 @@
 # Remediation operations runbook
 
+**Current production state (AWS, 2026-12-04).** The remediation service does not run in
+production. Its compose service in `infrastructure/aws/host/docker-compose.yml` is in the
+opt-in `remediation` profile, which `deploy.sh` does not start, and the API runs with
+`REMEDIATION_ENABLED=false`. There is no isolated sandbox on AWS, and the service refuses
+`SANDBOX_DRIVER=local` when `DEPLOY_ENVIRONMENT`, `ENVIRONMENT` or `NODE_ENV` is
+`production`. The GKE shape described below was a GCP design that was never applied; the
+GCP project is deleted, so it has no current target.
+
 ## Preconditions before enabling any remediation flag
 
-These preconditions govern a production configuration, meaning one that claims `independent_sandbox` verification. The single-instance development deployment described near the end of this runbook is the one documented exception: it runs with the flags on, the local execution backend, the local sandbox driver, both attestation gates false, and `REMEDIATION_ALLOW_DEVELOPMENT_VERIFICATION=true`, on repositories the operator owns. It produces `development_unverified` results only and is not release evidence.
+These preconditions govern a production configuration, meaning one that claims `independent_sandbox` verification. The single-instance development mode described near the end of this runbook is the one documented exception: it ran, on the retired GCP deployment, with the flags on, the local execution backend, the local sandbox driver, both attestation gates false, and `REMEDIATION_ALLOW_DEVELOPMENT_VERIFICATION=true`, on repositories the operator owns. It produces `development_unverified` results only and is not release evidence.
 
 For anything else, keep `REMEDIATION_ENABLED` false and do not set `SANDBOX_NETWORK_POLICY_ATTESTED=true` or `SANDBOX_NODE_LIMITS_ATTESTED=true` until all of the following have recorded staging evidence:
 
@@ -19,17 +27,14 @@ The repair API/worker persist durable request/result artifacts in CMEK-protected
 
 In the production shape, the repair service requires `REMEDIATION_SERVICE_INTERNAL_SECRET`, `REPAIR_LLM_BASE_URL`, `REPAIR_LLM_API_KEY`, `REPAIR_LLM_MODEL`, `SANDBOX_BROKER_URL`, `SANDBOX_BROKER_TOKEN`, `SANDBOX_BROKER_ATTESTATION_SECRET`, `SANDBOX_BROKER_ATTESTATION_KEY_ID`, `REMEDIATION_DATABASE_URL`, `REMEDIATION_ARTIFACT_BUCKET`, and `REMEDIATION_ARTIFACT_KMS_KEY`.
 
-That full GKE shape is not what the Cloud Run workflow deploys. It supplies exactly
-four values from Secret Manager, `codesentry-remediation-internal-secret`,
-`codesentry-repair-llm-base-url`, `codesentry-repair-llm-api-key`, and
-`codesentry-repair-llm-model`, and uses a local control-plane store and in-process
-worker/broker. The ordered production workflow explicitly selects
-`SANDBOX_DRIVER=cloud_run_job`; a direct manual component run defaults to preserving the
-deployed driver. Every Cloud Run Job release must pass a fresh isolation smoke and bind
-its receipt to the commit, immutable image, identities, buckets, and job generation.
-Both attestation gates remain false because this is not the GKE/gVisor trust shape. The
-API receives the same remediation internal secret; the three provider secrets are never
-placed on the API.
+That full GKE shape was never deployed. The AWS host would run the repair service from the
+opt-in compose profile with a local control-plane store and an in-process worker and broker.
+`render-env.sh` reads its values from SSM under `/mitig8it/prod/remediation/`:
+`REMEDIATION_SERVICE_INTERNAL_SECRET` (required) and the optional `REPAIR_LLM_BASE_URL`,
+`REPAIR_LLM_API_KEY` and `REPAIR_LLM_MODEL`. The API holds the same internal secret at
+`/mitig8it/prod/api/REMEDIATION_SERVICE_INTERNAL_SECRET`; the provider values are never placed
+on the API. The profile sets `SANDBOX_DRIVER=local`, which the service refuses in production, so
+it cannot start there until an isolated driver exists. Both attestation gates stay false.
 
 The broker requires `SANDBOX_BROKER_TOKEN`, `SANDBOX_BROKER_ATTESTATION_SECRET`, `SANDBOX_BROKER_ATTESTATION_KEY_ID`, `SANDBOX_BROKER_ID`, `SANDBOX_K8S_NAMESPACE`, `SANDBOX_K8S_SERVICE_ACCOUNT=sandbox-no-access`, `SANDBOX_K8S_RUNTIME_CLASS=gvisor`, `SANDBOX_ALLOWED_IMAGE_DIGESTS`, and initially `SANDBOX_NETWORK_POLICY_ATTESTED=false` plus `SANDBOX_NODE_LIMITS_ATTESTED=false`.
 
@@ -93,13 +98,15 @@ If the report is missing, check that the action reached `completed`; `publishRes
 
 ## Alert rules
 
-The API's metrics now reach Cloud Monitoring through a managed Prometheus sidecar, so the counters below are collected rather than only defined. [runbooks/observability.md](observability.md) has the whole path from counter to page, the Grafana data source setup, and the one-time owner steps.
+Nothing collects metrics in production on AWS. The counters below are defined and exposed on each
+service's secret-gated `/metrics` route, but nothing scrapes them, so no alert can fire.
+[runbooks/observability.md](observability.md) describes what exists.
 
 The rules file `infrastructure/remediation/grafana/alerts/remediation-rules.yaml` now holds one remediation rule: `Mitig8itRemediationLeaseReclaim`, a warning. The six rules that queried metric names nothing emitted have been deleted rather than left to read as no data forever, and the remediation-internal rules that nobody was paged for went with them. The paging rules that remain are about reviews, not remediation, and are documented in the observability runbook.
 
-If you connect Grafana, it queries the same Managed Prometheus series through the Cloud Monitoring data source, and its rules are an alternative to the Cloud Monitoring policies in `infrastructure/monitoring/`, not an addition: running both pages twice for one incident.
+The rules need a Prometheus-compatible source before they can evaluate anything.
 
-Remediation health that no longer has an alert is still visible in the metrics. `mitig8it_remediation_jobs_terminal_total{state=...}` is the count that answers "how many repairs failed today", and the job and action tables and the audit log remain the authority for anything a counter cannot settle.
+Remediation health that no longer has an alert would still be visible in the metrics once they are collected. `mitig8it_remediation_jobs_terminal_total{state=...}` is the count that answers "how many repairs failed today", and the job and action tables and the audit log remain the authority for anything a counter cannot settle.
 
 ## Queue, scheduler, and telemetry incidents
 
@@ -159,13 +166,16 @@ For telemetry, inspect the collector's upstream endpoint and redaction processor
 6. Confirm fencing tokens and lease state are consistent before the first worker starts. A restored fencing token that is lower than one already observed by GitHub allows a stale writer to act.
 7. `mitig8it_remediation_reconciliation_age_seconds` is specified but not yet emitted, so track reconciliation age from the action table during the drill.
 
-## Single-instance development deployment
+## Single-instance development mode
 
-One Cloud Run instance per service, no separate worker and no separate broker. It exists so the
-feature can be enabled on a repository the operator owns, in development-verification mode. It is
-not a production configuration and produces no release evidence.
+This mode ran on the retired GCP deployment, one instance per service, no separate worker and no
+separate broker, so the feature could be enabled on a repository the operator owns, in
+development-verification mode. It is not a production configuration and produces no release
+evidence. It does not run on AWS: the production compose file sets `DEPLOY_ENVIRONMENT=production`,
+and the repair service refuses `SANDBOX_DRIVER=local` there. The settings below are kept as the
+reference for running it outside production.
 
-API service (`codesentry-api`):
+API service:
 
 ```text
 REMEDIATION_ENABLED=true
@@ -174,8 +184,7 @@ REMEDIATION_PUBLISH_ENABLED=true
 REMEDIATION_ALLOW_DEVELOPMENT_VERIFICATION=true # required: the only level this stack produces
 REMEDIATION_DISPATCH_MODE=inprocess
 REMEDIATION_WORKER_INPROCESS=true               # runs the control-plane worker in the API process
-REMEDIATION_SERVICE_URL=https://codesentry-remediation-....run.app
-REMEDIATION_SERVICE_AUDIENCE=https://codesentry-remediation-....run.app
+REMEDIATION_SERVICE_URL=http://remediation:8002
 REMEDIATION_SERVICE_INTERNAL_SECRET=...
 REMEDIATION_SANDBOX_IMAGE_DIGEST=...            # policy input; unused by the local driver
 REMEDIATION_VERIFICATION_CHECKS_JSON=[...]
@@ -198,7 +207,7 @@ REMEDIATION_RECONCILE_INTERVAL_MS=60000         # optional, minimum 1000
 `REMEDIATION_WORKER_ENABLED`, which still guards the standalone `node src/workers/index.js`
 process. The in-process loop stops on SIGTERM with the rest of the API shutdown.
 
-Repair service (`codesentry-remediation`):
+Repair service:
 
 ```text
 REMEDIATION_SERVICE_INTERNAL_SECRET=...         # the same value the API sends
@@ -221,14 +230,9 @@ REPAIR_LLM_MODEL=...                            # must equal the request's versi
 repair image carries a pinned Node 20 LTS runtime because the local driver runs the repository's
 own checks (`node tests/verify.js`, `node --check`) as subprocesses in the service container.
 
-Authentication: the repair service is deployed `--no-allow-unauthenticated`. When
-`REMEDIATION_SERVICE_AUDIENCE` is set, the API attaches a Cloud Run identity token for that
-audience as `Authorization: Bearer <id token>` and moves the shared internal secret to the
-`x-internal-secret` header, which the repair service accepts as an alternative to the bearer.
-With the audience unset the header layout is unchanged and the secret stays in `Authorization`.
-The API's service account needs `roles/run.invoker` on the repair service.
-
-Deploy with [.github/workflows/deploy-remediation-cloudrun.yml](../../.github/workflows/deploy-remediation-cloudrun.yml).
+Authentication: the API sends the shared internal secret as both `x-internal-secret` and an
+`Authorization` bearer, and the repair service accepts either. On the compose network the repair
+service publishes no port, so only other containers on the host can reach it.
 
 What a developer sees on a pull request in this mode:
 
@@ -245,8 +249,8 @@ Limits of this mode:
   and not release evidence.
 - No isolation. Repository checks run as ordinary subprocesses in the repair container: no gVisor,
   no NetworkPolicy, no read-only root, no resource limits beyond a wall-clock timeout.
-- One instance and one concurrent request per service. The execution store is a per-instance SQLite
-  file on ephemeral storage and does not survive a revision or an instance replacement.
+- One instance and one concurrent request per service. The execution store is a SQLite
+  file under `REMEDIATION_LOCAL_STATE_DIR` and does not survive losing that storage.
 - Owned test repositories only. Do not enable it on a repository whose contents the operator does
   not control, because the repository's own commands execute inside the service container.
 

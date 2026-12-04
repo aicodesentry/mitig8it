@@ -155,15 +155,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
-        with:
-          terraform_version: '1.11.3'
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.12'
-      - run: terraform fmt -check -recursive infrastructure/remediation/terraform
-      - run: terraform -chdir=infrastructure/remediation/terraform init -backend=false -input=false
-      - run: terraform -chdir=infrastructure/remediation/terraform validate
       - name: Render deployable Kubernetes template with non-production values
         run: |
           python infrastructure/remediation/render_kubernetes.py \

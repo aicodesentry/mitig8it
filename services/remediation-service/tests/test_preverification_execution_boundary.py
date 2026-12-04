@@ -210,8 +210,19 @@ async def test_production_worker_startup_refuses_local_driver_before_claiming_jo
         await worker.main()
 
 
-def test_production_startup_accepts_cloud_job_configuration_without_constructing_clients(monkeypatch):
+def test_production_startup_accepts_kubernetes_configuration_without_constructing_clients(monkeypatch):
+    from src.sandbox import kubernetes_driver
+
+    monkeypatch.setenv("DEPLOY_ENVIRONMENT", "production")
+    monkeypatch.setenv("SANDBOX_BROKER_MODE", "inprocess")
+    monkeypatch.setenv("SANDBOX_DRIVER", "kubernetes")
+    monkeypatch.setattr(kubernetes_driver, "KubernetesJobDriver", lambda: pytest.fail("startup validation must not build a driver"))
+    validate_sandbox_configuration()
+
+
+def test_production_startup_refuses_the_removed_cloud_run_job_driver(monkeypatch):
     monkeypatch.setenv("DEPLOY_ENVIRONMENT", "production")
     monkeypatch.setenv("SANDBOX_BROKER_MODE", "inprocess")
     monkeypatch.setenv("SANDBOX_DRIVER", "cloud_run_job")
-    validate_sandbox_configuration()
+    with pytest.raises(DriverSelectionError):
+        validate_sandbox_configuration()

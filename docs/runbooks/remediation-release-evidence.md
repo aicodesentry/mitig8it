@@ -103,7 +103,7 @@ artifacts, deploy, or open any runtime publication gate.
   or branch policy and no environment-scoped variables/secrets; `staging` was
   absent. Approval settings are owner actions, not receipt signatures.
 - Provision sandbox resources, dedicated identities/IAM, separate runtime DB
-  credentials, and Secret Manager application-auth secrets using their existing
+  credentials, and SSM Parameter Store application-auth secrets using their existing
   runbooks. None is a substitute for cryptographic review or quality evidence.
 
 No production keys, signatures, evidence approvals, or cloud changes are supplied

@@ -14,6 +14,5 @@ github_branch     = "main"
 # Set false if the account already has the token.actions.githubusercontent.com provider.
 create_github_oidc_provider = true
 
-# Custom domain for the frontend, later. The certificate must be in us-east-1.
-# frontend_aliases      = ["mitig8it.com"]
-# frontend_acm_cert_arn = "arn:aws:acm:us-east-1:219244752688:certificate/REPLACE_ME"
+frontend_domain = "www.mitig8it.com"
+api_domain      = "api.mitig8it.com"

@@ -6,9 +6,9 @@
 # cluster whose nodes do not run the runsc handler produces runner pods that
 # never start, which the broker must report as inconclusive rather than passed.
 #
-# On GKE Sandbox the cluster already owns an equivalent `gvisor` RuntimeClass
-# created with the sandboxed node pool. Where that is true, leave this resource
-# out of the applied set instead of overwriting the cluster-managed object.
+# Some managed clusters already own an equivalent `gvisor` RuntimeClass created
+# with their sandboxed node pool. Where that is true, leave this resource out of
+# the applied set instead of overwriting the cluster-managed object.
 #
 # The only consumer is the sandbox runner Job created by the broker
 # (SANDBOX_K8S_RUNTIME_CLASS=gvisor). The repair service, worker, broker, and

@@ -29,11 +29,8 @@ const basePayload = {
 const calls = (part) => axios.post.mock.calls.filter(([url]) => url.includes(part));
 const drain = () => new Promise((resolve) => setTimeout(resolve, 30));
 
-// The live failure: the gRPC call credentials generator could not mint an identity
-// token, so the analysis service was never reached.
-const metadataTokenError = () => new Error(
-  '2 UNKNOWN: Getting metadata from plugin failed with error: Metadata token request timed out'
-);
+// A peer that is restarting: the analysis service was never reached.
+const unavailableError = () => new Error('14 UNAVAILABLE: No connection established');
 
 function failTier(error, tier = 'tier1') {
   const original = axios.post.getMockImplementation();
@@ -55,7 +52,6 @@ beforeEach(() => {
 
 describe('transient failure classification', () => {
   test.each([
-    ['metadata token UNKNOWN', metadataTokenError()],
     ['gRPC UNAVAILABLE message', new Error('14 UNAVAILABLE: No connection established')],
     ['gRPC DEADLINE_EXCEEDED message', new Error('4 DEADLINE_EXCEEDED: Deadline exceeded')],
     ['gRPC UNAVAILABLE status code', Object.assign(new Error('rpc failed'), { code: 14 })],
@@ -86,14 +82,14 @@ describe('transient failure classification', () => {
 });
 
 describe('transient analysis failures are re-queued', () => {
-  test('a metadata token failure re-queues a new attempt instead of failing terminally', async () => {
-    failTier(metadataTokenError());
+  test('an unavailable peer re-queues a new attempt instead of failing terminally', async () => {
+    failTier(unavailableError());
 
     triggerAnalysisJob(basePayload);
     await drain();
 
     expect(runs.requeueAfterTransientFailure).toHaveBeenCalledWith('run1', {
-      errorMessage: expect.stringContaining('Metadata token request timed out'),
+      errorMessage: expect.stringContaining('14 UNAVAILABLE'),
       delayMs: 30_000,
     });
     expect(runs.markFailed).not.toHaveBeenCalled();
@@ -107,7 +103,7 @@ describe('transient analysis failures are re-queued', () => {
   });
 
   test('each automatic attempt backs off further', async () => {
-    failTier(metadataTokenError());
+    failTier(unavailableError());
 
     triggerAnalysisJob({ ...basePayload, auto_retry_count: 2 });
     await drain();
@@ -119,13 +115,13 @@ describe('transient analysis failures are re-queued', () => {
   });
 
   test('the fourth failure exhausts the retry budget and fails closed', async () => {
-    failTier(metadataTokenError());
+    failTier(unavailableError());
 
     triggerAnalysisJob({ ...basePayload, auto_retry_count: 3 });
     await drain();
 
     expect(runs.requeueAfterTransientFailure).not.toHaveBeenCalled();
-    expect(runs.markFailed).toHaveBeenCalledWith('run1', expect.stringContaining('Metadata token'));
+    expect(runs.markFailed).toHaveBeenCalledWith('run1', expect.stringContaining('14 UNAVAILABLE'));
     expect(calls('/check-runs')).toHaveLength(1);
     expect(calls('/check-runs')[0][1]).toMatchObject({
       conclusion: 'failure', title: 'Security analysis incomplete',
@@ -174,12 +170,12 @@ describe('transient analysis failures are re-queued', () => {
 
   test('a failed re-queue falls back to the terminal failure path', async () => {
     runs.requeueAfterTransientFailure.mockRejectedValueOnce(new Error('queue write failed'));
-    failTier(metadataTokenError());
+    failTier(unavailableError());
 
     triggerAnalysisJob(basePayload);
     await drain();
 
-    expect(runs.markFailed).toHaveBeenCalledWith('run1', expect.stringContaining('Metadata token'));
+    expect(runs.markFailed).toHaveBeenCalledWith('run1', expect.stringContaining('14 UNAVAILABLE'));
     expect(calls('/check-runs')[0][1].title).toBe('Security analysis incomplete');
   });
 });

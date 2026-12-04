@@ -1,6 +1,5 @@
-# AWS release, run by hand. Same order as deploy-production.yml: CI must be green for
-# the exact commit, the backend lands and answers /health before the public frontend
-# moves. The GCP workflows are untouched and still deploy GCP.
+# AWS release, run by hand. CI must be green for the exact commit, and the backend
+# lands and answers /health before the public frontend moves.
 #
 # Backend: four images to ECR tagged with the full commit SHA, the host files in
 # infrastructure/aws/host/ to S3, then SSM runs /opt/mitig8it/deploy.sh <sha> on the
@@ -138,8 +137,6 @@ jobs:
           fi
           echo "IMAGE=${REGISTRY}/mitig8it/${{ matrix.service }}:${DEPLOY_SHA}" >> "$GITHUB_ENV"
 
-      # Same Dockerfiles and contexts as the Cloud Run workflows. The remediation sandbox
-      # job image (RUNTIME_UID=0) is a Cloud Run Job artifact and is not built here.
       - name: Build image
         run: |
           docker build --platform linux/amd64 \
@@ -169,7 +166,6 @@ jobs:
       DEPLOY_BUCKET: ${{ vars.AWS_DEPLOY_BUCKET }}
       INSTANCE_ID: ${{ vars.AWS_INSTANCE_ID }}
       API_HOST: ${{ vars.AWS_API_HOST }}
-      API_HOST_ALT: ${{ vars.AWS_API_HOST_ALT }}
       APEX_HOST: ${{ vars.AWS_APEX_HOST }}
       FRONTEND_URL: ${{ vars.AWS_FRONTEND_URL }}
     steps:
@@ -181,7 +177,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for name in DEPLOY_BUCKET INSTANCE_ID API_HOST API_HOST_ALT APEX_HOST FRONTEND_URL; do
+          for name in DEPLOY_BUCKET INSTANCE_ID API_HOST APEX_HOST FRONTEND_URL; do
             if [ -z "${!name}" ]; then
               echo "Missing repository variable for $name" >&2
               exit 1
@@ -205,7 +201,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          SCRIPT="set -e; aws s3 sync s3://${DEPLOY_BUCKET}/host/ /opt/mitig8it/ --exact-timestamps; chmod +x /opt/mitig8it/*.sh; DEPLOY_API_HOST=${API_HOST} DEPLOY_API_HOST_ALT=${API_HOST_ALT} DEPLOY_APEX_HOST=${APEX_HOST} DEPLOY_FRONTEND_URL=${FRONTEND_URL} /opt/mitig8it/deploy.sh ${DEPLOY_SHA}"
+          SCRIPT="set -e; aws s3 sync s3://${DEPLOY_BUCKET}/host/ /opt/mitig8it/ --exact-timestamps; chmod +x /opt/mitig8it/*.sh; DEPLOY_API_HOST=${API_HOST} DEPLOY_APEX_HOST=${APEX_HOST} DEPLOY_FRONTEND_URL=${FRONTEND_URL} /opt/mitig8it/deploy.sh ${DEPLOY_SHA}"
           PARAMS=$(jq -nc --arg c "$SCRIPT" '{commands: [$c], executionTimeout: ["900"]}')
           COMMAND_ID=$(aws ssm send-command \
             --instance-ids "$INSTANCE_ID" \
@@ -307,7 +303,7 @@ jobs:
         working-directory: frontend
         env:
           # Empty means same origin: CloudFront routes /api, /auth and /health to
-          # the API, as firebase.json did, so the session cookie stays first-party.
+          # the API, so the session cookie stays first-party.
           VITE_API_URL: ''
         run: npm run build
 

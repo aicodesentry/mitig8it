@@ -134,3 +134,6 @@ frontend/.env.production
 **/.terraform/
 *.tfstate
 *.tfstate.*
+
+# Firebase Hosting cache from the retired GCP deploy
+.firebase/

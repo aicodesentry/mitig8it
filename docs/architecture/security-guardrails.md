@@ -11,27 +11,21 @@ states are:
   not applied, and this document cannot tell you which is true of your project.
 - **Not implemented.** Named here because its absence is worth knowing, not because it is planned.
 
-As of 2026-10-20.
+As of 2026-10-20. Deployment facts updated 2026-12-04 for the move from GCP to AWS.
 
 ## 1) Network and Ingress
-- **Enforced.** `api-service` is the only Cloud Run service reachable without a
-  Google-signed identity token. It is the one deploy that passes
-  `--allow-unauthenticated`, in the `COMMON` array of the `Deploy API` step of
-  `.github/workflows/deploy-api-cloudrun.yml`. The Firebase Hosting site is the other
-  public surface, and its rewrites in `firebase.json` send `/auth`, `/api` and `/health`
-  to that same `codesentry-api` service, so it adds no second origin.
-- **Enforced, and stronger than "may be private based on environment".**
-  `analysis-service` is closed on every deploy, in two independent layers.
-  `.github/workflows/deploy-analysis-cloudrun.yml` deploys it
-  `--no-allow-unauthenticated` and its next step, `Grant API access to Analysis gRPC
-  service`, binds `roles/run.invoker` to the API runtime service account and to nothing
-  else. `deploy-github-cloudrun.yml` and `deploy-remediation-cloudrun.yml` close their
-  services the same way, so three of the four Cloud Run services are IAM-closed and none
-  of it is conditional. The limit worth knowing: nothing restricts ingress at the network
-  layer. `deploy-analysis-cloudrun.yml` passes `--ingress all` explicitly and the other
-  three pass no `--ingress` flag at all, which is the same thing by default. IAM is the
-  whole edge, and for `analysis-service` and `github-service` it is also the only layer,
-  for the reason given in section 3.
+- **Enforced.** `api-service` is the only backend service reachable from outside the host.
+  Production runs on one EC2 instance whose security group allows only ports 80 and 443,
+  and in `infrastructure/aws/host/docker-compose.yml` only the `caddy` container publishes
+  ports. Caddy proxies to `api:3000` and to nothing else. The CloudFront distribution in
+  front of `www.mitig8it.com` is the other public surface, and it sends `/auth`, `/api` and
+  `/health` to that same API through Caddy, so it adds no second origin. There is no SSH;
+  shell access is SSM Session Manager.
+- **Enforced.** `analysis-service` and `github-service` publish no ports. They listen for
+  gRPC on the private compose network (`backend`) and are reachable only from other
+  containers on that host. The limit worth knowing: that network is the whole edge. Any
+  container on it can open a connection, so the internal secret in section 3 is the only
+  check on who calls them.
 - **Enforced.** `POST /webhooks/github` is the only webhook route a deployed environment
   exposes. `services/api-service/src/routes/webhooks.js` declares exactly one handler,
   `router.post('/github', ...)`, and `services/api-service/src/app.js` mounts it at
@@ -39,23 +33,21 @@ As of 2026-10-20.
   `services/github-service/src/routes/webhooks.js` declares a second receiver plus
   `/register` and `/unregister`, but `services/github-service/src/index.js` returns
   immediately after `startGrpcServer()` when `SERVICE_MODE=grpc`, which is what
-  `deploy-github-cloudrun.yml` sets, so that Express app never listens in a deployed
+  the production compose file sets, so that Express app never listens in a deployed
   environment. Its `/register` handler skips its own check when the shared secret is
   unset, which is fail-open; it is development-grade and reachable only on the HTTP
   transport.
 
 ## 2) Secret Authority
-- **Enforced by the deployment code; live rollout pending.** Every application credential
-  in the Cloud Run workflows is a Secret Manager reference. The API, GitHub, analysis,
-  and the authenticated dependency smoke all read `codesentry-internal-secret`; both
-  webhook consumers read `codesentry-webhook-secret`; the API runtime reads only
-  `codesentry-database-runtime-url`, while migration and role provisioning read the
-  separate `codesentry-database-url`. GitHub Actions secrets are limited to deployment
-  credentials such as the Firebase token and the optional Google service-account-key
-  fallback. A read-only inspection on 2026-10-20 found that the live project has not yet
-  created the runtime-database or internal-secret entries and its current API revision
-  still uses the old database secret and a plain internal environment value. Therefore
-  this control is present in source but not yet evidenced in production.
+- **Enforced by the deployment code.** Every application credential is an SSM Parameter
+  Store `SecureString` under `/mitig8it/prod/<service>/`. On each deploy
+  `infrastructure/aws/host/render-env.sh` writes them to root-only env files on the host
+  and fails the deploy if a required name is missing. The API runtime gets only the
+  restricted `DATABASE_URL`; the owner credential `DATABASE_MIGRATION_URL` is read by
+  `deploy.sh` for migrations and role provisioning and kept out of the API env file.
+  GitHub Actions holds no secrets for the deploy: it assumes an AWS role through OIDC.
+  The host role can read only its own SSM path, and the instance metadata hop limit of 1
+  keeps containers from using that role.
 - **Enforced for this repository, and that is all it covers.** The `Secret scan
   (Gitleaks)` job in `.github/workflows/ci.yml` runs on every pull request and push, and
   `.gitignore` excludes every `.env` shape except `.env.example`. Both act on what is
@@ -63,15 +55,18 @@ As of 2026-10-20.
   deployed environment. `docker-compose.yml` does carry literal secrets in source
   (`devpass123`, `dev-webhook-secret`, `dev-remediation-internal-secret`), all
   development-grade defaults behind `${VAR:-default}` and none of them a production value.
-- **Not implemented.** There is no rotation. No workflow, job or script rotates
-  `JWT_SECRET`, `GITHUB_WEBHOOK_SECRET` or `GITHUB_SERVICE_INTERNAL_SECRET`, and nothing
-  measures their age or refuses a stale one. `docs/production-readiness.md` and
-  `ROADMAP.md` both record rotation as a pending owner action. Two properties make the
-  absence worse than a missing cron job: `--set-secrets` pins `:latest`, which resolves
-  when a revision is created, so even a rotated Secret Manager version does not reach the
-  service until the next deploy; and one value, `codesentry-internal-secret`, is the
-  secret for the GitHub boundary, the analysis boundary, the API's `/internal` router and
-  both `/metrics` endpoints, so rotating it is a simultaneous change to five places.
+- **Mostly not implemented.** The one rotation tool is
+  `bash infrastructure/aws/set-secrets.sh --only <NAME>`, which writes a new value for one
+  parameter name (for example `GITHUB_WEBHOOK_SECRET`) to every SSM path that holds it;
+  someone runs it by hand, then redeploys. Nothing rotates secrets on a schedule, and nothing measures a
+  secret's age or refuses a stale one. `docs/production-readiness.md` and `ROADMAP.md`
+  both record rotation as a pending owner action. Two properties make the absence worse
+  than a missing cron job: a changed SSM value reaches a service only when the next deploy
+  rewrites its env file; and `infrastructure/aws/set-secrets.sh` writes one generated value
+  to both `GITHUB_SERVICE_INTERNAL_SECRET` and `ANALYSIS_SERVICE_INTERNAL_SECRET`, which
+  between them cover the GitHub boundary, the analysis boundary, the API's `/internal`
+  router and both `/metrics` endpoints, so rotating it is a simultaneous change to every
+  copy.
 
 ## 3) Internal Service Authentication
 - **Enforced in both gRPC applications.** The API's `createInternalGrpcMetadata` in
@@ -84,9 +79,8 @@ As of 2026-10-20.
   constant time, reject missing, wrong, or duplicate credentials with `UNAUTHENTICATED`,
   and reject application calls with `UNAVAILABLE` when their secret is unconfigured.
   The only public probe is the separate `/grpc.health.v1.Health/Check` method; even the
-  application `HealthCheck` methods require the secret. Cloud Run also checks the
-  identity token in `x-serverless-authorization`. TLS terminates at its ingress, while
-  the containers accept plaintext HTTP/2 on their internal ports. Local wire tests cover
+  application `HealthCheck` methods require the secret. Internal calls are always
+  plaintext gRPC on the private compose network, so the secret is the only check. Local wire tests cover
   both application boundaries and API metadata. Deployment and live IAM verification
   remain operational steps; see the [internal gRPC runbook](../runbooks/internal-grpc-auth.md).
 - **Enforced on the HTTP transport, which is development-grade.** With
@@ -101,11 +95,10 @@ As of 2026-10-20.
   applies its own `ensureInternalAuth` to every route through `router.use(...)` in
   `services/api-service/src/routes/internal.js`, constant-time and failing closed, and it
   has to, because it sits on the one publicly reachable service. Outbound, the repair
-  service is genuine defence in depth: `deploy-remediation-cloudrun.yml` deploys it
-  `--no-allow-unauthenticated` and `require_internal_auth` in
-  `services/remediation-service/src/main.py` additionally requires
+  service's `require_internal_auth` in `services/remediation-service/src/main.py` requires
   `REMEDIATION_SERVICE_INTERNAL_SECRET` via `secrets.compare_digest`, failing closed with
-  503 when unset, with the secret coming from Secret Manager. Both `/metrics` endpoints
+  503 when unset. The repair service does not run in production (section 9), so this
+  boundary is not live there. Both `/metrics` endpoints
   are gated by the same header, and the API's only in `NODE_ENV=production`.
 - **Enforced.** `GITHUB_SERVICE_INTERNAL_SECRET` is the shared secret name, and
   `services/api-service/src/index.js` refuses to start without it when
@@ -310,14 +303,12 @@ As of 2026-10-20.
   the author, so this does not fire on pull requests opened by the code owner.
 
 ## 8) Monitoring Guardrails
-- **Provisioned.** Cloud Monitoring alert policies and an email notification channel in
-  `infrastructure/monitoring/*.tf`, evaluating PromQL against the managed Prometheus sidecar.
-  They are applied by an operator; `docs/runbooks/observability.md` has the steps. The sidecar is
-  opt-in through `METRICS_SIDECAR_ENABLED`, so an unapplied project emits nothing and the
-  policies stay silent rather than firing.
-- **Provisioned.** Equivalent Grafana rules in
-  `infrastructure/remediation/grafana/alerts/remediation-rules.yaml`. They are an alternative to
-  the Cloud Monitoring policies, not an addition: running both pages twice for one incident.
+- **Not implemented in production.** There are no alerts. Container logs go to the
+  CloudWatch log group `/mitig8it/prod`, one stream per container, and nothing reads them
+  automatically. The services expose `/metrics` (secret-gated) and nothing scrapes it.
+- **Provisioned, not connected.** Grafana rules in
+  `infrastructure/remediation/grafana/alerts/remediation-rules.yaml`. No metrics source in
+  production feeds them.
 - **Enforced.** Correlation IDs in logs for cross-service tracing.
 - **Not implemented.** Uptime checks against the API and analysis health endpoints.
 
@@ -329,17 +320,18 @@ execution depends on `SANDBOX_DRIVER`:
 
 - **Development-only fallback.** `SANDBOX_DRIVER=local` runs the repository's
   own commands inside the remediation service container: no kernel, network or filesystem
-  isolation, and no broker trust boundary. A direct component deployment defaults to preserving
-  the current driver; the ordered production workflow explicitly requests `cloud_run_job`.
-  Every result it produces is labelled `development_unverified`, which is the honest label and
+  isolation, and no broker trust boundary. `services/remediation-service/src/sandbox/drivers.py`
+  refuses it when `DEPLOY_ENVIRONMENT`, `ENVIRONMENT` or `NODE_ENV` is `production`. Every
+  result it produces is labelled `development_unverified`, which is the honest label and
   not a mitigation. Use it only for repositories the operator owns and has enrolled as test
   repositories.
-- **Provisioned in source; live rollout pending.** `SANDBOX_DRIVER=cloud_run_job` runs each check in a separate Cloud Run job
-  container with its own unprivileged user and a denied network, and labels evidence
-  `isolated_job`. It requires `infrastructure/remediation/terraform` with
-  `enable_cloud_run_job_sandbox=true` and every step of `docs/runbooks/sandbox-cloud-run-job.md`,
-  including a fresh release smoke proving the job's own probes came back denied and a signed
-  receipt bound to the exact commit, image, identities, buckets, and job generation.
-- Neither driver justifies `SANDBOX_NETWORK_POLICY_ATTESTED` or `SANDBOX_NODE_LIMITS_ATTESTED`.
-  `cloud_run_job` still has no read-only root filesystem, no gVisor runtime class and no broker
-  trust boundary, so it is a real sandbox and still not the production level.
+- **Not available.** There is no isolated driver for the AWS deployment. The
+  `cloud_run_job` driver, which ran each check in a separate Cloud Run job and labelled
+  evidence `isolated_job`, depended on the GCP project that has been deleted and is being
+  removed. The Kubernetes driver needs a GKE cluster with a gVisor node pool that was never
+  applied.
+- **Enforced by configuration.** Because of the two points above, production does not run
+  the remediation service. It is an opt-in compose profile that `deploy.sh` does not start,
+  and the API runs with `REMEDIATION_ENABLED=false`.
+- No driver available today justifies `SANDBOX_NETWORK_POLICY_ATTESTED` or
+  `SANDBOX_NODE_LIMITS_ATTESTED`.

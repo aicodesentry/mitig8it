@@ -1,5 +1,4 @@
 const axios = require('axios');
-const { getIdentityToken, normalizeAudience } = require('../clients/grpcConnection');
 const { GitHubGrpcClient } = require('../clients/githubGrpcClient');
 
 // The deployed GitHub adapter runs only the gRPC listener, so the control plane picks
@@ -9,41 +8,31 @@ function useGrpcTransport() {
   return String(process.env.INTERNAL_SERVICE_TRANSPORT || '').toLowerCase() === 'grpc';
 }
 
-// The GitHub adapter is deployed without unauthenticated access, so Cloud Run rejects a
-// request at its edge unless Authorization carries a Google-signed identity token. The
-// adapter's own auth reads only x-internal-secret, so the shared secret stays in that
-// header and the identity token goes in Authorization when an audience is configured.
+// The adapter's auth reads only x-internal-secret, so the shared secret travels in that
+// header on the REST path; the gRPC client attaches the same secret as call metadata.
 class GitHubRemediationClient {
   constructor({
     baseUrl = process.env.GITHUB_SERVICE_URL,
     secret = process.env.GITHUB_SERVICE_INTERNAL_SECRET,
-    audience = process.env.GITHUB_SERVICE_AUDIENCE || process.env.GITHUB_GRPC_AUDIENCE,
     transport = useGrpcTransport() ? 'grpc' : 'rest',
     grpcClient = null,
   } = {}) {
     this.transport = transport;
     if (transport === 'grpc') {
-      // gRPC carries its own Cloud Run identity token as a call credential, so the
-      // REST base URL and shared secret are not required on this path.
+      // The gRPC client reads its own target and shared secret, so the REST base
+      // URL and secret are not required on this path.
       this.grpc = grpcClient || new GitHubGrpcClient(process.env.GITHUB_GRPC_URL);
       return;
     }
     if (!baseUrl || !secret) throw new Error('GitHub remediation dependency is not configured');
-    // An https base URL implies Cloud Run and becomes the audience when none is configured;
-    // a plain http URL (local development, tests) sends no identity token.
-    this.audience = normalizeAudience(audience, baseUrl);
     this.client = axios.create({
       baseURL: baseUrl.replace(/\/$/, ''),
       timeout: Number(process.env.GITHUB_REMEDIATION_TIMEOUT_MS || 30000),
       headers: { 'x-internal-secret': secret, 'Content-Type': 'application/json' },
     });
   }
-  async authHeaders() {
-    if (!this.audience) return {};
-    return { Authorization: `Bearer ${await getIdentityToken(this.audience)}` };
-  }
   async post(path, payload) {
-    const response = await this.client.post(path, payload, { headers: await this.authHeaders() });
+    const response = await this.client.post(path, payload);
     return response.data;
   }
   // One dispatcher for both transports: the gRPC method name is the only difference.

@@ -20,37 +20,32 @@ Use a dedicated application database and review other clients before that revoca
 ## One-time operator setup
 
 No live database or cloud resource is changed by committing this implementation.
-PostgreSQL is externally managed; the existing remediation/monitoring Terraform does
-not provision this database or its roles. The following steps need a database owner
-or administrator and Secret Manager authority.
+PostgreSQL is Neon, externally managed; no Terraform in this repository provisions the
+database or its roles. The following steps need the Neon owner credential and write
+access to SSM Parameter Store in the AWS account.
 
-1. Retain the existing `codesentry-database-url` secret (`-staging` in staging) as the
-   migration credential. Its role must own the application schema and be able to
-   create/manage the dedicated runtime role. Keep this credential limited to the
-   deployment runner and trusted operators.
-2. Generate a separate password with at least 32 characters. Choose a new lowercase
-   role name, for example `codesentry_runtime` or `codesentry_runtime_staging`, and
-   construct a PostgreSQL URL for that login on the same database. Percent-encode
-   special characters in the username/password. Do not place credentials in command
-   history, logs, checked-in files, or Terraform state.
-3. Store the new URL as `codesentry-database-runtime-url` (or
-   `codesentry-database-runtime-url-staging`). Grant the deployment identity access to
-   both secrets, and the API runtime identity access only to its runtime secret and
-   other application secrets. Remove its access to the old migration secret. Grant
-   staging and production identities only their own secret versions.
-4. Run the existing API deployment. It migrates using the administrative URL, runs
-   `db:provision-runtime` with both URLs, verifies a real direct runtime connection,
-   and only then deploys the API with the runtime secret. The provisioner creates the
-   role with restricted attributes and records a management marker. Reruns update its
-   password/grants; unsafe or unmarked existing roles are refused without silently
-   stripping privileges or adopting an unrelated account.
-5. Deploy the GitHub service so its unused database secret mount is removed. Its
-   deployed gRPC operations do not query PostgreSQL; the optional local HTTP webhook
-   adapter still uses the local database URL.
-6. Verify API health, login, repository access, an analysis, and any enabled worker
-   flow. Run `npm run db:verify-runtime` with the deployed runtime URL from a trusted
-   environment. The result reports only role name and protected table count. Record
-   the revision and successful live checks before declaring the cutover complete.
+1. The migration credential is `/mitig8it/prod/api/DATABASE_MIGRATION_URL`. Its role
+   must own the application schema and be able to create and manage the dedicated
+   runtime role. Only `deploy.sh` reads it; `render-env.sh` keeps it out of the API's
+   env file.
+2. The runtime credential is `/mitig8it/prod/api/DATABASE_URL`, a login for the role
+   `codesentry_runtime` on the same database. `infrastructure/aws/set-secrets.sh`
+   creates both: it asks for the Neon owner connection string and builds the runtime
+   URL with a generated 48-character password. To build it by hand instead, use a
+   password of at least 32 characters, percent-encode special characters, and do not
+   place credentials in command history, logs, checked-in files, or Terraform state.
+3. Run `Deploy AWS`. `deploy.sh` migrates using the owner URL, runs
+   `db:provision-runtime` with both URLs, runs `db:verify-runtime` with the runtime URL,
+   and only then starts the API, which receives only the runtime URL. The provisioner
+   creates the role with restricted attributes and records a management marker. Reruns
+   update its password/grants; unsafe or unmarked existing roles are refused without
+   silently stripping privileges or adopting an unrelated account.
+4. The GitHub service gets no database credential in production. Its deployed gRPC
+   operations do not query PostgreSQL; the optional local HTTP webhook adapter still
+   uses the local database URL.
+5. Verify API health, login, repository access, an analysis, and any enabled worker
+   flow. Record the commit and successful live checks before declaring the cutover
+   complete.
 
 Provisioning commands expect `DATABASE_MIGRATION_URL` for administration and
 `DATABASE_URL` for the restricted login. Only the provisioner receives both:
@@ -108,15 +103,15 @@ the committed release-evidence gate remains unchanged. Both suites run in CI.
 
 ## Recovery
 
-If verification fails, keep the currently healthy revision and inspect the role's
-attributes, memberships, ownership, grants, RLS flags, and credential target with an
-administrator. A missing Secret Manager value or failed provision step stops deployment
-before replacing the API. Restore the intended least-privilege grants and rerun the
-verification. Do not restore service by granting `BYPASSRLS` or disabling RLS.
+If verification fails, `deploy.sh` stops before `docker compose up`, so the previous
+containers keep running. Inspect the role's attributes, memberships, ownership, grants,
+RLS flags, and credential target with an administrator. A missing SSM value or failed
+provision step stops the deployment the same way. Restore the intended least-privilege
+grants and rerun the deployment. Do not restore service by granting `BYPASSRLS` or
+disabling RLS.
 
 Password rotation changes new connections immediately, while existing pooled sessions
-remain authenticated. Coordinate secret version creation, provisioning, and API/worker
-rollout, and drain old revisions; rotating only the database password can interrupt
-reconnections. Credential separation and local tests are implemented; initial secret
-creation, IAM restriction, live smoke checks, and evidence of completed rollout remain
-operator actions.
+remain authenticated. Each deploy reruns `db:provision-runtime`, which sets the role's
+password to the one in `DATABASE_URL`, and then starts the stack with it. To rotate,
+write a new runtime URL to `/mitig8it/prod/api/DATABASE_URL` and redeploy; rotating
+only the database password outside a deploy breaks the API's reconnections.

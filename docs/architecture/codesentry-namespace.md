@@ -7,13 +7,19 @@ review flagged that line as a maintenance smell in a product about to be publish
 strangers.
 
 This page is the inventory behind that one line. It is not a rename and it does not propose one
-wholesale. Some of these strings name live Cloud Run services, live Secret Manager secrets, a live
-database and published identifiers other people pin, so a find and replace across the tree would
+wholesale. Some of these strings named live Cloud Run services and Secret Manager secrets when it was
+written, and some still name a live database and published identifiers other people pin, so a find and replace across the tree would
 take production down while looking like a tidy-up. The useful work is telling those apart from the
 strings that are only words, and this page does that, with a staged plan and an explicit list of
 things that should stay as they are forever.
 
 Nothing on this page is changed by this page. No rename is performed here.
+
+**Update, 2026-12-04.** Production moved from GCP to AWS and the GCP project was deleted. The Cloud
+Run services, the Secret Manager secrets, the Firebase sites and the GitHub Actions variables that
+made up most of the deploy-time bucket no longer exist, so most of the cost this page describes for
+that bucket went away without a rename. The counts below are still the measurement taken at
+`3f26cb08`; the deploy-time section and the staged plan now say what is left.
 
 ## How the counts were measured
 
@@ -59,85 +65,14 @@ grep -E 'codesentry-(database-url|jwt-secret|encryption-key|github-app|github-cl
 grep -E 'codesentry-(api|github|analysis|remediation)'                     # 66 lines, 19 files
 ```
 
-Every string in this bucket is the name of a thing that exists in a Google Cloud project or in this
-repository's GitHub settings. The repository does not own these names; it only refers to them.
-Changing a reference without changing the named thing does not produce a rename, it produces a
-deploy that cannot find what it needs.
+At `3f26cb08` every string in this bucket named a thing in the GCP project (Cloud Run services,
+Secret Manager secrets, the project id and Firebase site ids) or in this repository's GitHub
+settings. All of those went with the GCP project and the GCP deploy workflows. The AWS deployment
+uses `mitig8it` names throughout: ECR repositories `mitig8it/<service>`, SSM parameters under
+`/mitig8it/prod/<service>/<ENV_NAME>`, the `mitig8it-github-deploy` role, and `AWS_*` repository
+variables read by `.github/workflows/deploy-aws.yml`, which fails when a required one is empty.
 
-**Cloud Run services and the sandbox job.** `codesentry-api`, `codesentry-github`,
-`codesentry-analysis`, `codesentry-remediation`, the four `-staging` siblings, and the Cloud Run job
-`codesentry-remediation-sandbox`. Declared in the `SERVICE=` lines of the four deploy workflows
-(`.github/workflows/deploy-api-cloudrun.yml:128` and its three peers) and defaulted in
-`infrastructure/remediation/terraform/cloud_run_job.tf:44`.
-
-A Cloud Run service name is part of its URL and cannot be edited. Deploying under a new name creates
-a second service at a second URL and leaves the old one serving. What breaks if the workflow name is
-changed alone: the new service has no `run.invoker` binding for the API's runtime service account, so
-every API call to the github and analysis services fails closed; the GitHub App webhook still points
-at the old API URL, so nothing arrives; `firebase.json` still rewrites `/api/**` to `serviceId:
-codesentry-api`, so the dashboard talks to the abandoned revision; the managed Prometheus sidecar
-config in `infrastructure/monitoring/runmonitoring.yaml:18` still names `codesentry-api` as its
-target, so metrics stop; and the alert policy in `infrastructure/monitoring/main.tf:131` keeps
-watching a service that no longer receives traffic, which reads as a healthy silence rather than an
-outage. The old services also keep costing money and keep accepting webhooks.
-
-**Secret Manager secret names.** Thirteen production secrets and thirteen `-staging` counterparts,
-listed in full at `docs/deployment/cloud-run-firebase.md:68` onwards and
-`docs/deployment/staging.md:121` onwards. They are wired by name in the `--set-secrets` arguments of
-the deploy workflows, for example `.github/workflows/deploy-api-cloudrun.yml:230` through
-`:238`. `codesentry-gmp-config` is a fourteenth, mounted as a file rather than an environment
-variable, at `:256`.
-
-A Secret Manager secret name cannot be edited either. A new name means creating a new secret,
-copying the value, and granting the runtime service account `secretAccessor` on it. What breaks if a
-workflow reference is changed alone: `gcloud run deploy` fails at admission with a permission or not
-found error on the secret, so the revision never starts and the previous revision keeps serving.
-That failure mode is the mild one, because it is loud and it does not roll forward. The sharp one is
-`codesentry-database-url`: `.github/workflows/deploy-api-cloudrun.yml:162` reads it before the deploy
-to run `npm run db:migrate` from the release image, so a rename there breaks the migration step,
-which is the step that has to succeed before a new schema-dependent revision is allowed out.
-
-**GCP project id and Firebase hosting sites.** `codesentry-260311-9f2b` is the GCP project id and
-also the default Firebase hosting site id; `codesentry-staging` is the staging site. A GCP project id
-is immutable for the life of the project. Renaming it means a new project, which means new services,
-new secrets, new IAM, a new database instance and a new GitHub App webhook URL. It appears in
-`infrastructure/monitoring/terraform.tfvars.example:3`, the Artifact Registry path in
-`infrastructure/remediation/terraform/cloud_run_job.tf:55`, the Firebase site default in
-`.github/workflows/deploy-frontend-firebase.yml:100`, and, notably, in shipped application code:
-`services/api-service/src/app.js:33` puts `https://codesentry-260311-9f2b.web.app` in the CORS
-allowlist. Two tests pin that exact origin
-(`services/api-service/tests/cors.test.js:16` and `:20`). Changing the literal without changing the
-hosting site logs out every dashboard user served from that site, because credentialed CORS fails and
-the session cookie is `SameSite=None`.
-
-The Artifact Registry repository is a related case. It is named `codesentry`, visible in the image
-path at `cloud_run_job.tf:55`, but the deploy workflows read it from the repository variable
-`vars.GAR_REPOSITORY` rather than hardcoding it. A new repository can therefore be created and the
-variable repointed without touching workflow code, at the cost of losing the layer cache and leaving
-old digests unreachable under the new path. Any image currently referenced by digest, including the
-pinned sandbox job image, keeps resolving only through the old repository.
-
-**GitHub Actions repository variables and secrets.** The core CodeSentry-namespaced
-variables and deployment secrets are:
-
-| Name | Kind | Read at |
-| --- | --- | --- |
-| `CODESENTRY_FRONTEND_URL` | variable | api, github, analysis, frontend deploys |
-| `CODESENTRY_FRONTEND_URL_STAGING` | variable | the same four, staging branch |
-| `CODESENTRY_GH_SERVICE_URL` | variable | `deploy-api-cloudrun.yml:103` |
-| `CODESENTRY_GH_SERVICE_URL_STAGING` | variable | `deploy-api-cloudrun.yml:109` |
-| `CODESENTRY_ANALYSIS_URL` | variable | `deploy-api-cloudrun.yml:104` |
-| `CODESENTRY_ANALYSIS_URL_STAGING` | variable | `deploy-api-cloudrun.yml:110` |
-| `CODESENTRY_API_RUNTIME_SERVICE_ACCOUNT` | variable | `deploy-github-cloudrun.yml:185`, `deploy-analysis-cloudrun.yml:182` |
-| `FIREBASE_TOKEN` | secret | frontend deployment |
-| `GCP_SA_KEY` | secret | optional fallback when Workload Identity Federation is unavailable |
-
-These are the one part of this bucket that is genuinely cheap to change, because the settings side is
-two clicks and the value is copied rather than migrated. They are also the most dangerous to change
-carelessly, because GitHub Actions resolves an undefined `vars.X` or `secrets.X` to the empty string.
-The deployment workflows now reject required empty URLs and identities, while runtime credentials
-come from required Secret Manager references rather than repository secrets. If any variable is
-renamed, land the setting and workflow change together.
+The only references left are in docs that describe what ran before.
 
 ## Published surface
 
@@ -193,17 +128,12 @@ Nothing in this repository queries any of the nine. Verified with:
 grep -rn 'codesentry_' infrastructure/ docs/runbooks/ docs/operations/
 ```
 
-which returns nothing. That result, plus one fact from
-`docs/operations/observability.md:16` ("The github and analysis services expose `/metrics` and
-nothing scrapes them. Only `codesentry-api` runs the sidecar"), reduces this bucket sharply. Eight of
-the nine series come from the analysis service, which is not scraped in production, so they exist in
-no Cloud Monitoring time series and no dashboard can be querying them. Only
-`codesentry_http_request_duration_seconds` is scraped, through the sidecar whose config names
-`codesentry-api`, and nothing in the repository queries that either.
+which returns nothing. On AWS nothing scrapes any service: there is no metrics collector in `infrastructure/aws/`. So none of the nine series is stored anywhere in
+production, and no dashboard can be querying them.
 
 So this group is published in the sense that it is on the wire, and effectively unqueried. The risk
-is an ad hoc Grafana panel or a saved Cloud Monitoring chart outside the repository that names one of
-them. The way to retire them safely is the standard Prometheus one: emit both names for one
+is an ad hoc Grafana panel outside the repository that names one of them, which would only matter
+once metrics are collected again. The way to retire them safely is the standard Prometheus one: emit both names for one
 retention window and then drop the old, which prom-client and the Python client both support by
 declaring a second metric with the same labels.
 
@@ -212,9 +142,7 @@ assert the API metrics endpoint contains `mitig8it_http_request_duration_seconds
 `codesentry_http_request_duration_seconds`. The two disagree, so that smoke check cannot pass. It has
 gone unnoticed because the script is not run by any workflow; it appears only in
 `docs/getting-started/local-dev.md:86` and `docs/deployment/p0-rollout.md:56`, both of which are
-manual steps. Meanwhile `services/api-service/tests/metricsLoopback.test.js:45` asserts the
-`codesentry_` name and does run in CI, under the `api-tests` job. The renamer changed the reader and
-not the writer. This is the one place in the whole inventory where the half-finished rename is
+manual steps. The renamer changed the reader and not the writer. This is the one place in the whole inventory where the half-finished rename is
 already a defect rather than a smell.
 
 ## Historical record and scored fixtures
@@ -280,7 +208,8 @@ naming it again at `:61`, and in `.env.example:17`, `services/api-service/.env.e
 `services/github-service/.env.example:9` and `docs/getting-started/environment.md:71`.
 
 Every one of those is local development. The production database name is not in this repository at
-all: it is inside the value of the `codesentry-database-url` secret. That splits the problem in two,
+all: it is inside the values of the SSM parameters `/mitig8it/prod/api/DATABASE_URL` and
+`/mitig8it/prod/api/DATABASE_MIGRATION_URL`. That splits the problem in two,
 and the two halves have very different costs.
 
 Locally, the name is disposable. A developer who changes it and runs `docker compose down -v` gets a
@@ -293,9 +222,9 @@ same commit or the corpus starts scoring a line that no longer exists.
 
 In production it is the hardest single item on this page, and the reason is not the rename, it is
 that PostgreSQL cannot rename a database that has a connection open. Doing it means: no service may
-hold a connection, so every Cloud Run service scales to zero or is stopped; `ALTER DATABASE` runs
-from an administrative connection to a different database; the secret value is updated to a new
-version; and every service is redeployed to pick that version up. The API's migration step runs
+hold a connection, so the API container on the EC2 host is stopped; `ALTER DATABASE` runs from an
+administrative connection to a different database; both SSM values are updated; and the stack is
+redeployed so `render-env.sh` writes the new value into the env files. The API's migration step runs
 against the same URL, so a migration in flight during the window is a partial migration against a
 database that is being renamed underneath it. The alternative, dump and restore into a new database,
 is longer but reversible, and it is the one to choose if this is ever done. Either way it is a
@@ -376,21 +305,13 @@ Twelve lines, plus the two defects this inventory surfaced.
 Nothing in Stage 0 touches a deployed identifier, a stored value or a published name. It is
 reviewable in one sitting and it cannot break a deploy.
 
-### Stage 1, needs an infrastructure change landing alongside
+### Stage 1, done by the move to AWS
 
-The nine GitHub Actions variables and secrets, 40 lines. This is the only part of the deploy-time
-bucket where the cost is proportionate, because the settings change is copying nine values under new
-names rather than migrating anything.
-
-Sequence: add the nine new names in repository settings with the same values; land a PR that reads
-the new names and adds a guard step to each deploy workflow that fails when a required value is
-empty, because the current failure mode is a successful deploy with an empty CORS origin and an empty
-internal secret; confirm a staging deploy; delete the old nine. The guard is the point of the
-exercise and is worth adding whether or not the rename happens, since it closes the empty-string
-authentication bypass described above.
-
-Everything else in the deploy-time bucket, 168 lines, is a new Cloud Run service or a new secret plus
-IAM plus a cutover, for no functional gain. See Stage 3.
+At `3f26cb08` this stage was renaming nine `CODESENTRY_*`, Firebase and GCP repository variables and
+secrets, and adding a guard against empty values. The GCP workflows that read them were deleted. The
+AWS deploy reads `AWS_*` variables and fails on an empty one, and it needs no repository secrets
+because it assumes its AWS role through OIDC. Whatever old variables are still set in the repository
+settings are unused and can be deleted.
 
 ### Stage 2, needs a migration
 
@@ -398,10 +319,8 @@ The nine `codesentry_*` series, if they are retired at all. Not a database migra
 
 Declare the `mitig8it_*` name beside each existing series with identical labels, emit both, wait one
 retention window so any panel outside the repository shows continuous data across the change, then
-drop the `codesentry_*` declaration. The evidence above makes this cheaper than it sounds: eight of
-the nine come from a service nothing scrapes, so they can be renamed outright with no dual-emit
-period, and only `codesentry_http_request_duration_seconds` needs the overlap. Update
-`metricsLoopback.test.js:45` in the same commit, since it pins the old name.
+drop the `codesentry_*` declaration. The evidence above makes this cheaper than it sounds: nothing scrapes
+any of the nine in production, so they can be renamed outright with no dual-emit period.
 
 The database name is the other migration-shaped item, and the recommendation is not to do it. See
 Stage 3.
@@ -417,16 +336,10 @@ maintainer can see.
   `action/action.yml:131` compares the repository name exactly, a redirected `uses:` would stop
   pulling the attested image and start building from source without saying that anything was wrong.
   The awkwardness of the org name is a smaller cost than one broken pin.
-- **The GCP project id `codesentry-260311-9f2b`.** Immutable. A new project means new services, new
-  secrets, new IAM, a new database instance, a new Firebase site and a new GitHub App webhook URL.
-  The 21 lines that name it are the cheap part.
-- **The four Cloud Run service names and the sandbox job name.** A Cloud Run service name is in its
-  URL and cannot be edited. A cutover means a second service, an IAM rebinding, a `firebase.json`
-  rewrite change, a sidecar config change, a webhook URL change at GitHub, and a window where two
-  revisions accept traffic. The names appear in logs and runbooks and nowhere a user looks.
-- **The fourteen Secret Manager secret names, twenty-seven with staging.** Create, copy, rebind,
-  redeploy, delete, once per secret, with `codesentry-database-url` additionally gating the migration
-  step. The names are visible only to whoever runs `gcloud secrets list`.
+- **The GCP project id, Cloud Run service names and Secret Manager secret names.** These were on
+  this list at `3f26cb08` because each was immutable and expensive to cut over. They no longer
+  exist: the project was deleted when production moved to AWS. The leftover references are listed
+  under deploy-time identity above.
 - **The production database name.** Renaming it requires every connection closed, which means a full
   outage, or a dump and restore, which means a longer one. The name appears in no user-facing surface
   and no log line.
@@ -440,10 +353,11 @@ maintainer can see.
 - **The two `codesentry-attacker-owned` test origins.** They have to carry the legacy name for the
   CORS regression test to test anything.
 
-That is 168 of the 208 deploy-time lines, all 43 published-slug lines, all 40 historical and fixture
+At `3f26cb08`, that was 168 of the 208 deploy-time lines, all 43 published-slug lines, all 40 historical and fixture
 lines, all 12 persistent-state lines and 2 of the 6 internal lines: **265 of 330 occurrences, or 80
 percent, should stay.** The 65 that can move are the 8 cosmetic lines, the 4 npm metadata lines, the
-40 GitHub Actions references and the 13 metric lines. The honest conclusion of this inventory is that the `codesentry` namespace is not debt to be
+40 GitHub Actions references and the 13 metric lines. Most of those 168 lines have since lost their reason to stay, because the GCP
+resources they named are gone. The honest conclusion of this inventory is that the `codesentry` namespace is not debt to be
 paid down, it is the set of names this system was built under, and the debt is only that
 `overview.md` said so in a single line without saying which names or why.
 
@@ -460,8 +374,8 @@ approximate lists with one link to this page turns a smell into a documented dec
 actual deliverable. `EMAIL_FROM_NAME` and the `e2e-happy-path.sh` mismatch are real defects with
 one-line fixes and should go out with it.
 
-The empty-value guards and Secret Manager authority from Stage 1 have now landed. They still need
-operator provisioning and a live ordered-deployment smoke before they count as production evidence.
+Stage 1 is done: the AWS deploy reads `AWS_*` variables, refuses empty ones, and takes every
+application secret from SSM Parameter Store.
 
 **Not before launch, and probably not after: everything else.**
 

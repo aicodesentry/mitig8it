@@ -15,10 +15,9 @@ Express service that isolates GitHub App operations from the API service.
 - Expose GitHub App health diagnostics.
 - Emit Prometheus metrics.
 
-The API calls this service over gRPC in Cloud Run, or through `/internal/*` HTTP
-endpoints locally. Both transports require `x-internal-secret` matching
-`GITHUB_SERVICE_INTERNAL_SECRET`. Cloud Run additionally requires an identity token
-from an authorized invoker. Every application RPC, including `HealthCheck`, is protected;
+The API calls this service over gRPC in production (plaintext, on the private compose
+network of the AWS host), or through `/internal/*` HTTP endpoints locally. Both transports
+require `x-internal-secret` matching `GITHUB_SERVICE_INTERNAL_SECRET`. Every application RPC, including `HealthCheck`, is protected;
 only the standard `/grpc.health.v1.Health/Check` probe is available without the shared
 secret. See the [internal gRPC runbook](../runbooks/internal-grpc-auth.md) for rollout.
 

@@ -93,7 +93,6 @@ class AnalysisGrpcClient {
     const config = createGrpcClientConfig({
       target,
       fallbackTarget: 'analysis-service:50052',
-      audience: process.env.ANALYSIS_GRPC_AUDIENCE,
     });
     this.client = new analysisGrpc.AnalysisServiceClient(
       config.target,
@@ -122,8 +121,8 @@ class AnalysisGrpcClient {
   }
 
   // This is the application HealthCheck RPC, not the unauthenticated standard
-  // gRPC probe. Calling it proves Cloud Run identity transport and the shared
-  // application credential both reached the analysis service.
+  // gRPC probe. Calling it proves the transport and the shared application
+  // credential both reached the analysis service.
   async healthCheck(_payload = {}, timeoutMs = 10000) {
     const response = await unary(
       this.client,

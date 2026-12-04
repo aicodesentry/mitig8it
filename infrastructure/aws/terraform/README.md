@@ -50,8 +50,10 @@ provider, set `create_github_oidc_provider = false`.
 - Put `github_deploy_role_arn`, `instance_id`, `deploy_bucket`,
   `frontend_bucket` and `cloudfront_distribution_id` into the GitHub
   repository variables the deploy workflow reads.
-- The API hostname is `api_host_sslip` (`<elastic ip>.sslip.io`) until a
-  custom domain exists. Ports 80 and 443 must stay open for Caddy's ACME check.
+- DNS (at IONOS): `www` CNAME to the CloudFront domain, `api` and the apex
+  as A records to the Elastic IP, plus the ACM validation CNAME from the
+  `frontend_cert_validation_record` output. Ports 80 and 443 must stay open
+  for Caddy's ACME check.
 - Shell access is through SSM Session Manager:
   `aws ssm start-session --target <instance_id> --region us-east-2`.
 
@@ -64,14 +66,12 @@ provider, set `create_github_oidc_provider = false`.
 - The instance metadata hop limit is 1, so containers cannot use the host role.
   Read SSM parameters on the host and pass them to containers as env.
 - ECR keeps the last 5 images per repository.
-- CloudFront mirrors `firebase.json`: `/auth/callback` goes to S3 (SPA route);
+- CloudFront routing: `/auth/callback` goes to S3 (SPA route);
   `/auth`, `/auth/*`, `/api`, `/api/*` and `/health` go to the API on
-  `<elastic ip>.sslip.io:443` with caching off and all viewer headers, cookies
-  and query strings forwarded (except Host). The frontend can keep calling the
-  API same-origin. Caddy must serve a valid certificate for the sslip.io name.
+  `api_domain` on port 443 with caching off and all viewer headers, cookies
+  and query strings forwarded (except Host). The frontend calls the API
+  same-origin.
 - SPA fallback is the `spa-rewrite.js` CloudFront Function on the S3 behaviors
   only (extensionless paths become `/index.html`), so API 403 and 404 answers
   pass through unchanged.
-- Custom domain later: request an ACM certificate in us-east-1 (use the
-  `aws.us_east_1` provider alias if Terraform manages it), then set
-  `frontend_aliases` and `frontend_acm_cert_arn`.
+- The `www` certificate is ACM in us-east-1 (`acm.tf`), validated by DNS.

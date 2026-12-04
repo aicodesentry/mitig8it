@@ -45,21 +45,16 @@ set_host_env() {
   chmod 0644 "$tmp"
   mv -f "$tmp" "$APP_DIR/host.env"
 }
-if [ -n "${DEPLOY_API_HOST:-}" ]; then
-  [[ "$DEPLOY_API_HOST" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "invalid DEPLOY_API_HOST" >&2; exit 2; }
-  set_host_env API_HOST "$DEPLOY_API_HOST"
-fi
-for pair in "API_HOST_ALT:${DEPLOY_API_HOST_ALT:-}" "APEX_HOST:${DEPLOY_APEX_HOST:-}"; do
-  name="${pair%%:*}"; value="${pair#*:}"
-  if [ -n "$value" ]; then
-    [[ "$value" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "invalid $name" >&2; exit 2; }
-    set_host_env "$name" "$value"
-  fi
+for name in API_HOST APEX_HOST; do
+  var="DEPLOY_${name}"
+  value="${!var:-}"
+  [ -z "$value" ] && continue
+  [[ "$value" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "invalid DEPLOY_${name}" >&2; exit 2; }
+  set_host_env "$name" "$value"
 done
 if [ -n "${DEPLOY_FRONTEND_URL:-}" ]; then
-  DEPLOY_FRONTEND_URL="${DEPLOY_FRONTEND_URL%/}"
-  [[ "$DEPLOY_FRONTEND_URL" =~ ^https://[A-Za-z0-9.-]+$ ]] || { echo "invalid DEPLOY_FRONTEND_URL" >&2; exit 2; }
-  set_host_env FRONTEND_URL "$DEPLOY_FRONTEND_URL"
+  [[ "${DEPLOY_FRONTEND_URL%/}" =~ ^https://[A-Za-z0-9.-]+$ ]] || { echo "invalid DEPLOY_FRONTEND_URL" >&2; exit 2; }
+  set_host_env FRONTEND_URL "${DEPLOY_FRONTEND_URL%/}"
 fi
 
 log "ECR login to $ECR_REGISTRY"

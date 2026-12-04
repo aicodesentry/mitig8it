@@ -19,7 +19,7 @@ flowchart LR
 
 The remediation path is on by capability, not by default. The API calls the repair service with a snapshot the GitHub service fetched at an exact commit; the repair service proposes patches and never touches GitHub. Every GitHub write, including a fix a developer applies, goes through the GitHub service.
 
-The repository still uses the `codesentry` namespace in database names, metrics, package metadata, and Cloud Run resources.
+The repository still uses the `codesentry` namespace in database names, metrics, and package metadata.
 
 ## Services
 
@@ -51,7 +51,7 @@ The repository still uses the `codesentry` namespace in database names, metrics,
 - `/api/webhooks/events` surfaces recent PR/webhook-derived events for the dashboard.
 - `GET /metrics` exposes Prometheus metrics.
 
-The API runs schema bootstrap locally on startup and production migrations through the Cloud Run deploy workflow before deployment.
+The API runs schema bootstrap locally on startup and production migrations from `deploy.sh` on the host before the new containers start.
 
 ## GitHub Integration Plane
 
@@ -126,7 +126,7 @@ Key behaviors:
 - GitHub webhooks are HMAC-verified with `GITHUB_WEBHOOK_SECRET`.
 - Dashboard auth uses an `HttpOnly` `__session` cookie signed with `JWT_SECRET`.
 - Mutating dashboard requests require `X-CSRF-Protection: 1`.
-- API CORS allows configured frontend origins, CodeSentry Firebase hosting URLs, and Mitig8it production domains.
+- API CORS allows `FRONTEND_URL`, local dev origins, and the mitig8it.com production domains.
 - API-to-GitHub-service and API-to-analysis-service calls use shared internal secrets.
 - Production metrics endpoints require `x-internal-secret`.
 - GitHub OAuth tokens are encrypted with `ENCRYPTION_KEY`.
@@ -144,14 +144,14 @@ Primary local infrastructure is [docker-compose.yml](../../docker-compose.yml):
 
 ## Production Infrastructure
 
-Production is deployed by GitHub Actions:
+Production runs on AWS and is deployed by the manual `deploy-aws.yml` workflow:
 
-- `frontend` -> Firebase Hosting
-- `api-service` -> Cloud Run service `codesentry-api`
-- `github-service` -> Cloud Run service `codesentry-github`
-- `analysis-service` -> Cloud Run service `codesentry-analysis`
-- Container images -> Google Artifact Registry
-- Runtime secrets -> GCP Secret Manager
-- Database -> managed PostgreSQL connection exposed through `codesentry-database-url`
+- `frontend` -> S3 bucket behind CloudFront (`www.mitig8it.com`)
+- `api-service`, `github-service`, `analysis-service` -> containers on one EC2 host, run by docker compose behind Caddy (`api.mitig8it.com`)
+- `remediation-service` -> image built, not started in production
+- Container images -> ECR
+- Runtime secrets -> SSM Parameter Store under `/mitig8it/prod/`
+- Logs -> CloudWatch log group `/mitig8it/prod`
+- Database -> Neon Postgres; the API runs with the restricted runtime login, and `deploy.sh` uses the owner login for migrations
 
-See [cloud-run-firebase.md](../deployment/cloud-run-firebase.md).
+See [aws.md](../deployment/aws.md).

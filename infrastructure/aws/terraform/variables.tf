@@ -58,22 +58,7 @@ variable "create_github_oidc_provider" {
   default     = true
 }
 
-variable "frontend_aliases" {
-  description = "Custom domain names for the CloudFront distribution, for example [\"mitig8it.com\"]. Requires frontend_acm_cert_arn."
-  type        = list(string)
-  default     = []
-}
 
-variable "frontend_acm_cert_arn" {
-  description = "ACM certificate ARN for frontend_aliases. Must be issued in us-east-1. Leave null to use the default CloudFront certificate."
-  type        = string
-  default     = null
-
-  validation {
-    condition     = var.frontend_acm_cert_arn == null || can(regex("^arn:aws:acm:us-east-1:", var.frontend_acm_cert_arn))
-    error_message = "frontend_acm_cert_arn must be an ACM certificate in us-east-1."
-  }
-}
 
 variable "log_retention_days" {
   description = "CloudWatch Logs retention for the container log group."
@@ -82,19 +67,14 @@ variable "log_retention_days" {
 }
 
 variable "frontend_domain" {
-  description = "Custom frontend host name, for example www.mitig8it.com. Creates a us-east-1 ACM certificate validated by a DNS record added by hand."
+  description = "Frontend host name served by CloudFront."
   type        = string
-  default     = null
+  default     = "www.mitig8it.com"
 }
 
-variable "frontend_domain_ready" {
-  description = "Set true once the certificate validation record exists in DNS; then the domain is attached to CloudFront."
-  type        = bool
-  default     = false
-}
 
 variable "api_domain" {
-  description = "Host name CloudFront uses to reach the API on EC2 (must resolve to the Elastic IP and match Caddy's API_HOST). Null uses <eip>.sslip.io."
+  description = "API host name. Must resolve to the Elastic IP and match Caddy's API_HOST; CloudFront reaches the API through it."
   type        = string
-  default     = null
+  default     = "api.mitig8it.com"
 }

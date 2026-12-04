@@ -101,7 +101,6 @@ class GitHubGrpcClient {
     const config = createGrpcClientConfig({
       target,
       fallbackTarget: 'github-service:50051',
-      audience: process.env.GITHUB_GRPC_AUDIENCE,
     });
     this.client = new githubGrpc.GitHubServiceClient(
       config.target,
@@ -327,9 +326,8 @@ class GitHubGrpcClient {
     return { check_run_id: response.getCheckRunId() };
   }
 
-  // Unlike the standard gRPC health probe used by Cloud Run, this RPC is part
-  // of the authenticated application service and therefore exercises both IAM
-  // call credentials and x-internal-secret end to end.
+  // Unlike the standard gRPC health probe, this RPC is part of the authenticated
+  // application service and therefore exercises x-internal-secret end to end.
   async healthCheck(_payload = {}, timeoutMs = 10000) {
     const response = await unary(
       this.client,

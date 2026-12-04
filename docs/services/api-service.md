@@ -83,4 +83,4 @@ and forced RLS on the remediation tenant tables. Schema checks read the migratio
 production refuses `AUTO_MIGRATE=true`. The deployment runs migrations with a separate
 administrative credential before provisioning and checking the runtime role. See the
 [runtime database role runbook](../runbooks/runtime-database-role.md) for the required
-one-time Secret Manager setup and integration tests.
+one-time SSM Parameter Store setup and integration tests.

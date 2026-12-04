@@ -265,8 +265,7 @@ function buildPayload(job, snapshot, findings) {
 }
 
 // A transient failure is one the next attempt can reasonably survive: the repair
-// service or the GitHub adapter answering 5xx, Cloud Run aborting a request while an
-// instance is still starting (429 "no available instance" or 503), or a dropped
+// service or the GitHub adapter answering 5xx, a 429 rate limit, or a dropped
 // connection. A definite rejection (400, 401, 403, 404, 409, 422) is never retried.
 const TRANSIENT_STATUSES = new Set([429, 502, 503, 504]);
 const TRANSIENT_CODES = new Set(['ECONNABORTED', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'EAI_AGAIN']);

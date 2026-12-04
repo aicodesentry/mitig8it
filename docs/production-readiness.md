@@ -10,31 +10,34 @@ States: done, in progress, open.
 
 The machine-enforced quality decision is `python -m benchmarks.production_readiness`
 or `make production-readiness`. It emits JSON and exits 2 when production quality
-evidence is missing. Current result: **not ready** — 201 posting rules are legacy
+evidence is missing. Current result: **not ready**. 201 posting rules are legacy
 exceptions, no posting rule has qualifying holdout evidence, and remediation has
 no configured independent review signature verifier. Passing unit tests or
 `make bench-rule-quality` does not change that decision. `make quality-report`
 only writes the report and must not be used as a shipping gate.
 
 The [exact quality criterion and path audit](../benchmarks/rule-quality/README.md)
-covers rule admission, runtime filtering, fix publication, image release, and all
-Cloud Run/Firebase production workflows. This check covers analysis and remediation
+covers rule admission, runtime filtering, fix publication, and image release. It was
+written against the GCP workflows; production now deploys through
+`.github/workflows/deploy-aws.yml`, which runs the same quality evidence gate before
+building images. This check covers analysis and remediation
 quality; the operational, trust, and distribution items below remain separate work.
 
-## Live rollout blockers (read-only inspection, 2026-10-20)
+## Live rollout blockers
 
-- The GCP project has the legacy `codesentry-database-url`, but not
-  `codesentry-database-runtime-url` or `codesentry-internal-secret`; the current API
-  revision still mounts the legacy database credential and a plain internal value.
-- The repository has no protected `production` or `staging` GitHub Environment matching
-  the workflows. Create them, scope their variables, and require production approval.
-- The Cloud Run Job sandbox Terraform and its IAM/private-egress controls have not been
-  applied and proven by the new signed live-release smoke.
+Production moved from GCP to AWS; the GCP project is deleted. See
+[deployment/aws.md](deployment/aws.md).
+
+- `Deploy AWS` is gated on a green CI run for the exact commit, but not on a GitHub
+  Environment approval. The deploy role trusts only workflows on `main`, and a job that
+  declares an Environment gets a different OIDC subject and is refused, so adding
+  approval needs a change to the role's trust policy.
+- There is no isolated sandbox for remediation on AWS, so the remediation service does
+  not run in production.
 - Strict AI readiness exits 2: 201 rules are frozen legacy, 14 are quarantined, zero
   have qualifying holdout evidence, and remediation lacks an approved cryptographic
   external-review verifier and independently reviewed release corpus.
 
-Until those owner actions and evidence checks pass, use the staging compatibility path.
 Do not weaken the production gate to make a deployment green.
 
 ## 1. Correctness on unfamiliar input
@@ -54,7 +57,7 @@ Do not weaken the production gate to make a deployment green.
 
 | Item | Bar | State | Evidence |
 | --- | --- | --- | --- |
-| Isolated verification | Every published fix is verified in a fresh, network-denied container, with the level stated in the comment. | in progress | PR 438: Cloud Run Job driver with network probes and an isolated_job level; the smoke test decides whether Cloud Run permits the user namespace it depends on. |
+| Isolated verification | Every published fix is verified in a fresh, network-denied container, with the level stated in the comment. | open | PR 438 added a Cloud Run Job driver and an isolated_job level; that driver is being removed with the move to AWS. AWS has no isolated sandbox, so remediation is off in production. |
 | No write access to code | The GitHub App requests no `contents: write`. Fixes are applied through GitHub's own suggestion button under the developer's identity. | in progress | PR 442: apply commit path and merge controller removed; grep shows no createCommitOnBranch, no git/refs, no contents PUT, no merge call. Owner sets Contents to read-only after merge. |
 | Uninstall deletes data | `installation.deleted` purges findings, runs, jobs, and evidence for that installation within 24 hours. | in progress | PR 442: purge across 25 tables 24 hours after installation.deleted, integration-tested against Postgres under row-level security. |
 | Outcome record | Every published fix, apply, dismissal, suppression, thread resolution, re-analysis result, and residual is recorded append-only with a reason. | in progress | PR 436. |
@@ -66,11 +69,11 @@ Do not weaken the production gate to make a deployment green.
 
 | Item | Bar | State | Evidence |
 | --- | --- | --- | --- |
-| First review latency | Under 20 seconds after a pull request opens during working hours. | in progress | PR 444: min-instances 1 on the API behind a workflow input, start-up warm-up. |
-| Metrics reach a dashboard | Request, queue, analysis, and remediation metrics visible in Grafana. | in progress | PR 444: Managed Prometheus sidecar scraping a loopback listener; ten product metrics. |
-| One alert that matters | Page when reviews fail or stall for 15 minutes. | in progress | PR 444: reviews failing and reviews stalled, as Grafana rules and Cloud Monitoring policies; eleven unfirable rules deleted. |
-| Structured logs with correlation | Every log line carries the delivery id or analysis run id across the three services. | in progress | PR 444: delivery, run, and job ids over headers, gRPC metadata, and the queue in all three services. |
-| Staging environment | Same workflows deploy a staging set of services from a branch before main. | in progress | PR 444: environment input on every deploy workflow and a staging branch workflow; owner one-time steps in docs/deployment/staging.md. |
+| First review latency | Under 20 seconds after a pull request opens during working hours. | in progress | On AWS the API runs continuously on one EC2 host, so there is no cold start. The number has not been measured. |
+| Metrics reach a dashboard | Request, queue, analysis, and remediation metrics visible in Grafana. | open | Ten product metrics are emitted on `/metrics`. On AWS nothing scrapes them; the GCP sidecar went with the GCP project. See [runbooks/observability.md](runbooks/observability.md). |
+| One alert that matters | Page when reviews fail or stall for 15 minutes. | open | The reviews failing and reviews stalled rules are defined (Grafana rules and Cloud Monitoring policies from GCP). No alert is deployed on AWS. |
+| Structured logs with correlation | Every log line carries the delivery id or analysis run id across the three services. | in progress | PR 444: delivery, run, and job ids over headers, gRPC metadata, and the queue in all three services. On AWS the logs land in CloudWatch `/mitig8it/prod`. |
+| Staging environment | Same workflows deploy a staging set of services from a branch before main. | open | The GCP staging workflow was removed with the move to AWS. There is no staging environment on AWS. |
 | Database backup and restore drill | Restore to a point in time exercised once and documented. | open | |
 | Runbooks exercised | Each runbook under docs/runbooks run end to end once by someone other than the author. | open | |
 | Row-level security enforced | Runtime database role without BYPASSRLS. | operator rollout pending | Production startup/deploy verification, separate runtime credential, and real-login integration tests cover all 12 forced-RLS tables. [Runtime-role runbook](runbooks/runtime-database-role.md); live cutover remains unverified. |

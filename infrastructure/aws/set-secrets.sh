@@ -4,8 +4,11 @@
 # Run it yourself in a terminal: values are typed at hidden prompts and go
 # straight to SSM. Nothing is echoed, logged, or passed on a command line.
 #
-#   bash infrastructure/aws/set-secrets.sh            # skip parameters that already exist
-#   bash infrastructure/aws/set-secrets.sh --force    # overwrite everything
+#   bash infrastructure/aws/set-secrets.sh                # skip parameters that already exist
+#   bash infrastructure/aws/set-secrets.sh --force        # overwrite everything
+#   bash infrastructure/aws/set-secrets.sh --only NAME    # rotate one secret, e.g.
+#                                                         # --only GITHUB_WEBHOOK_SECRET
+# After a rotation, redeploy so the containers read the new value.
 #
 # Generated here (no input needed): JWT secret, encryption key, the two
 # internal service secrets, and the restricted runtime database login.
@@ -16,7 +19,13 @@ set -euo pipefail
 REGION="${AWS_REGION:-us-east-2}"
 PREFIX="/mitig8it/prod"
 FORCE=0
-[ "${1:-}" = "--force" ] && FORCE=1
+ONLY=""
+case "${1:-}" in
+  "") ;;
+  --force) FORCE=1 ;;
+  --only) ONLY="${2:?--only needs a parameter name}" ;;
+  *) echo "usage: $0 [--force | --only NAME]" >&2; exit 2 ;;
+esac
 
 need() { command -v "$1" >/dev/null || { echo "missing tool: $1" >&2; exit 1; }; }
 need aws; need python3; need openssl
@@ -68,8 +77,12 @@ ask_secret() { # ask_secret VAR "prompt"
 }
 
 skip_if_set() { # returns 0 (skip) when every named parameter exists and not --force
-  [ "$FORCE" = 1 ] && return 1
   local n
+  if [ -n "$ONLY" ]; then # --only: handle just the section that holds that name
+    for n in "$@"; do [ "${n##*/}" = "$ONLY" ] && return 1; done
+    return 0
+  fi
+  [ "$FORCE" = 1 ] && return 1
   for n in "$@"; do exists "$n" || return 1; done
   echo "  exists, skipping: $*"
   return 0

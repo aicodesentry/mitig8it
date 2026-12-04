@@ -113,7 +113,7 @@ test('a transient failure re-queues a delayed attempt that the queue withholds u
   const f = await fixture();
   await pool.query("UPDATE analysis_runs SET status='running' WHERE id=$1", [f.run]);
   const retry = await runs.requeueAfterTransientFailure(f.run, {
-    errorMessage: '2 UNKNOWN: Metadata token request timed out',
+    errorMessage: '14 UNAVAILABLE: No connection established',
     delayMs: 60_000,
   });
   assert.ok(retry && retry.id !== f.run);
@@ -121,7 +121,7 @@ test('a transient failure re-queues a delayed attempt that the queue withholds u
 
   const failed = (await pool.query('SELECT status,error_message FROM analysis_runs WHERE id=$1', [f.run])).rows[0];
   assert.equal(failed.status, 'failed');
-  assert.match(failed.error_message, /Metadata token/);
+  assert.match(failed.error_message, /14 UNAVAILABLE/);
 
   // The retry is pending but not yet due, so no worker may claim it.
   const queued = (await pool.query('SELECT status,triggered_by FROM analysis_runs WHERE id=$1', [retry.id])).rows[0];
