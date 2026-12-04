@@ -21,13 +21,6 @@ INPROCESS_BROKER_WARNING = (
     "and every result is labelled development_unverified. Never enable it for production traffic."
 )
 
-INPROCESS_CLOUD_RUN_JOB_NOTICE = (
-    "SANDBOX_BROKER_MODE=inprocess with SANDBOX_DRIVER=cloud_run_job keeps the evidence assembly in "
-    "this process, but every repository check runs in a separate Cloud Run job container with its own "
-    "unprivileged user and a denied network. There is still no broker trust boundary and no "
-    "attestation between this process and the control plane."
-)
-
 
 def selected_broker_mode() -> str:
     mode = os.getenv("SANDBOX_BROKER_MODE", "http").strip().lower() or "http"
@@ -40,22 +33,22 @@ def create_sandbox_broker() -> SandboxBroker:
     """Production default is the attested HTTPS broker. `inprocess` is development only.
 
     The in-process broker honours `SANDBOX_DRIVER`, so a deployment that has no separate broker
-    can still send its checks to the Cloud Run job sandbox. Whatever driver it builds, the
-    broker returns that driver's own honest verification level, and a policy that does not
-    allow that level still refuses the evidence.
+    can still send its checks to the Kubernetes sandbox. Whatever driver it builds, the broker
+    returns that driver's own honest verification level, and a policy that does not allow that
+    level still refuses the evidence.
     """
     if selected_broker_mode() == "inprocess":
         try:
             kind = selected_driver_kind(LOCAL_DRIVER)
         except DriverSelectionError as error:
             raise BrokerConfigurationError(str(error)) from error
-        logger.warning(INPROCESS_CLOUD_RUN_JOB_NOTICE if kind == "cloud_run_job" else INPROCESS_BROKER_WARNING)
+        logger.warning(INPROCESS_BROKER_WARNING)
         return InProcessSandboxBroker(build_driver(kind))
     return HttpSandboxBroker.from_env()
 
 
 def validate_sandbox_configuration() -> None:
-    """Reject a production local driver at startup without constructing any cloud clients."""
+    """Reject a production local driver at startup without constructing any cluster clients."""
     if selected_broker_mode() == "inprocess":
         selected_driver_kind(LOCAL_DRIVER)
 
@@ -68,7 +61,6 @@ __all__ = [
     "BrokerTransportError",
     "HttpSandboxBroker",
     "INPROCESS_BROKER_WARNING",
-    "INPROCESS_CLOUD_RUN_JOB_NOTICE",
     "InProcessSandboxBroker",
     "LocalExecutionError",
     "LocalSubprocessDriver",

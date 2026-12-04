@@ -37,7 +37,7 @@ implementations, because the two deployments differ:
   present (`action/orchestrator/analysis.py`), and what the benchmark and the replay harness use.
 * `HttpRuleOracle` posts to `POST /verify/static-assertion` with the shared internal secret, the
   same header and env var the api-service uses to reach the analysis service. This is the App,
-  where the two are separate Cloud Run services.
+  where the two are separate services.
 
 An oracle that cannot answer refuses the candidate. It never returns an empty match set: an
 empty match set is the shape of "the rule no longer matches", which is the thing being claimed.

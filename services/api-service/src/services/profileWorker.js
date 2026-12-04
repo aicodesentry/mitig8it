@@ -4,9 +4,7 @@
  * Picks the highest-priority queued repo, builds its profile, and stores it.
  * If the repo was urgent (PR waiting), re-triggers Tier 3 triage with the new profile.
  *
- * Designed to run as:
- *   - A Cloud Run Job on a 60s schedule, OR
- *   - A setInterval loop inside the API service
+ * Runs as a setInterval loop inside the API service.
  */
 
 const logger = require('../utils/logger');

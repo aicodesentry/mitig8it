@@ -1,36 +1,30 @@
 # CI/CD Pipeline
 
-How code goes from a push to running in production. This is the high-level overview; for deploy mechanics (secrets, env vars, targets) see [Cloud Run and Firebase](./cloud-run-firebase.md).
+How code goes from a push to running in production. This is the high-level overview; for deploy mechanics (secrets, targets, setup, rollback) see [AWS](./aws.md).
 
 ## Overview
 
 The pipeline has two stages:
 
 1. **CI** (`.github/workflows/ci.yml`): the gate. Tests and security scans run on every PR and every push to `main`. Nothing is deployed here.
-2. **Deploy**: one ordered production orchestrator, one ordered staging orchestrator,
-   and reusable/manual component workflows. Production is manual and requires successful
-   CI for the exact commit. Staging starts only after successful CI on a `staging` push.
+2. **Deploy** (`.github/workflows/deploy-aws.yml`): one manual workflow, run from `main`.
+   It requires a successful CI run for the exact commit it deploys. There is no staging
+   environment.
 
 ```mermaid
 flowchart TD
   Trigger[PR or push to main] --> CI[ci.yml: security scans, dependency audits, tests, docker build]
-  CI -->|success for exact commit| Deploy[manual deploy-production.yml]
+  CI -->|success for exact commit| Deploy[manual deploy-aws.yml]
   CI -->|any job fails| Stop[Stop, nothing deploys]
 
-  Deploy --> API[API plus migration/runtime-role verification]
-  API --> GH[GitHub gRPC]
-  API --> Analysis[Analysis gRPC]
-  API --> Rem[Remediation plus isolated-sandbox release proof]
-  GH --> InternalSmoke[authenticated dependency smoke]
-  Analysis --> InternalSmoke
-  InternalSmoke --> FE[Firebase frontend]
-  Rem --> FE
-
-  FE --> Firebase[Firebase Hosting]
+  Deploy --> Build[Build four images, push to ECR]
+  Build --> Backend[SSM runs deploy.sh on EC2: migrations, runtime role, compose up, health wait]
+  Backend --> Smoke[api.mitig8it.com/health]
+  Smoke --> FE[Frontend build to S3, CloudFront invalidation, smoke]
 ```
 
-The ordered release deploys every component from the same immutable commit. Cloud Run
-deploys use per-environment concurrency, so repeat deploys are serialized.
+Every release deploys every component from the same commit. The workflow has one
+concurrency group, so deploys never overlap.
 
 ## Stage 1: CI (the gate)
 
@@ -59,40 +53,36 @@ CI does not push images or deploy anything. It only proves the code is safe and 
 
 ## Stage 2: Deploy
 
-An operator starts `deploy-production.yml`; it verifies a successful CI run exists for
-the exact workflow commit. `deploy-staging.yml` is triggered by successful CI for a
-same-repository push to `staging`. Backends build and push an image to Artifact Registry,
-then deploy to Cloud Run; the frontend builds and deploys to Firebase Hosting. Each leaf
-also enforces the packaged quality-readiness evidence.
+An operator dispatches `Deploy AWS` from `main`, optionally with a commit SHA. The workflow
+resolves the SHA and stops unless CI succeeded for it. It then enforces the packaged
+quality-readiness evidence, builds the four backend images, and pushes them to ECR tagged
+with the full SHA. SSM Run Command runs `deploy.sh <sha>` on the EC2 host, which runs the
+migrations and runtime-role checks, starts the compose stack, and waits for every container
+to be healthy. The frontend is built, uploaded to S3 and served through CloudFront only after
+the backend answers `/health`.
 
-The Cloud Run workflows stage an existing service revision with
-`--no-traffic --tag candidate`, exercise the candidate URL, and only then promote it.
-A failed check leaves traffic on the previous revision; a failed promotion restores that
-revision. First deployments cannot be staged because no serving revision exists. The
-frontend has no equivalent traffic split and becomes live immediately after deployment.
-[The rollback runbook](../runbooks/rollback.md) covers recovery when a bad revision was
-promoted despite these checks.
+There is no staged or candidate release. `deploy.sh` replaces the containers in place, and
+the frontend is live as soon as the CloudFront invalidation finishes.
+[The rollback runbook](../runbooks/rollback.md) covers recovery from a bad release.
 
-| Component | Target | Workflow |
-|---|---|---|
-| Frontend | Firebase Hosting | `deploy-frontend-firebase.yml` |
-| API service | Cloud Run `codesentry-api` | `deploy-api-cloudrun.yml` |
-| GitHub service | Cloud Run `codesentry-github` | `deploy-github-cloudrun.yml` |
-| Analysis service | Cloud Run `codesentry-analysis` | `deploy-analysis-cloudrun.yml` |
-| Remediation service | Cloud Run `codesentry-remediation` | `deploy-remediation-cloudrun.yml` |
+| Component | Target |
+|---|---|
+| Frontend | S3 bucket behind CloudFront (`www.mitig8it.com`) |
+| API service | `api` container on the EC2 host, behind Caddy (`api.mitig8it.com`) |
+| GitHub service | `github` container on the EC2 host |
+| Analysis service | `analysis` container on the EC2 host |
+| Remediation service | image built and pushed, not started in production |
 
 ## Key design choices
 
-- **CI gates deploy.** Production verifies CI for its exact commit; staging accepts only a
-  successful same-repository push run (or an explicit manual dispatch).
-- **Atomic release scope.** Every environment release deploys all components. This avoids
+- **CI gates deploy.** The deploy verifies CI for its exact commit.
+- **Atomic release scope.** Every release deploys all components. This avoids
   mixed RPC contracts, database expectations, and frontend/backend versions.
-- **Per-environment serialization.** Repeat deploys do not overlap.
-- **Deploy the tested commit.** Every reusable workflow checks out the orchestrator's
-  exact ref, not a moving branch tip.
-- **No stored cloud keys.** Backends authenticate to Google Cloud with Workload Identity Federation; runtime secrets come from Secret Manager.
+- **Serialization.** Repeat deploys do not overlap.
+- **Deploy the tested commit.** Every job checks out the resolved SHA, not a moving branch tip.
+- **No stored cloud keys.** The workflow assumes an AWS role through GitHub OIDC; runtime secrets come from SSM Parameter Store on the host.
 - **SHA-pinned actions.** Every action is pinned to a commit SHA to guard against supply-chain tampering.
-- **Application smoke.** In addition to process probes, the API must successfully call
-  authenticated application health RPCs on both private gRPC services before frontend deploy.
+- **Health before frontend.** Every container must pass its health check and the API must
+  answer `/health` before the frontend deploys.
 - **Fail-closed AI release evidence.** The current strict production report is not ready,
   so a production deploy intentionally stops until rule and repair evidence meets policy.

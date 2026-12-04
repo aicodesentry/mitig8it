@@ -18,7 +18,7 @@ Use this as the short contributor guide. Detailed setup and operations live in t
 - Local setup: [local-dev.md](../getting-started/local-dev.md)
 - Environment contract: [environment.md](../getting-started/environment.md)
 - Architecture: [overview.md](../architecture/overview.md)
-- Deployment: [cloud-run-firebase.md](../deployment/cloud-run-firebase.md)
+- Deployment: [aws.md](../deployment/aws.md)
 
 ## Development Rules
 

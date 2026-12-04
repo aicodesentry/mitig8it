@@ -30,10 +30,8 @@ function createApp() {
 
   const CORS_ORIGINS = [
     FRONTEND_URL,
-    'https://codesentry-260311-9f2b.web.app',
     'http://localhost:5173',
     'http://localhost:3001',
-    ...(process.env.FIREBASE_HOSTING_URL ? [process.env.FIREBASE_HOSTING_URL] : []),
   ].filter(Boolean);
 
   const isAllowedOrigin = (origin) =>

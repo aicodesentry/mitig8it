@@ -14,41 +14,44 @@ authentication error response.
 | GitHub | `GITHUB_SERVICE_INTERNAL_SECRET` | `GITHUB_SERVICE_INTERNAL_SECRET` |
 | Analysis | `ANALYSIS_SERVICE_INTERNAL_SECRET`, falling back to `GITHUB_SERVICE_INTERNAL_SECRET` | Same precedence |
 
-Cloud Run IAM is an additional check. The API continues to send its audience-bound
-identity token in `x-serverless-authorization` on TLS channels. An identity token alone
-does not authorize an application call. Keep the GitHub and analysis services deployed
-with `--no-allow-unauthenticated` and grant invoker access only to intended callers.
-The containers' plaintext HTTP/2 listeners are intended for Cloud Run TLS termination
-or isolated local development. Do not expose those ports directly on a public network.
+In production on AWS the three services run as containers on one EC2 host and talk
+plaintext gRPC over the private docker compose network (`github:8080`, `analysis:8080`).
+The shared secret is the only application check on those calls. Only Caddy publishes ports on the host. Do not publish the gRPC ports or expose
+the plaintext listeners on a public network.
 
 Only `/grpc.health.v1.Health/Check` accepts requests without the application secret,
-because Cloud Run's startup and liveness probes cannot attach it. This probe reports
-process health; it does not prove that credentials or GitHub/analysis dependencies work.
-The application `HealthCheck` methods require authentication.
+because the container health checks in `infrastructure/aws/host/docker-compose.yml`
+cannot attach it. This probe reports process health; it does not prove that credentials
+or GitHub/analysis dependencies work. The application `HealthCheck` methods require
+authentication.
 
 ## Deployment, smoke, and rollback
 
-`deploy-production.yml` and `deploy-staging.yml` enforce the compatibility order: the
-API client revision deploys first, GitHub and analysis servers deploy second, and the
-reusable `smoke-internal-grpc.yml` runs before the frontend. All three services and the
-smoke load `codesentry-internal-secret` (or its `-staging` variant) from Secret Manager.
-There is no Actions-secret copy.
+The secrets live in SSM Parameter Store as SecureStrings:
+`/mitig8it/prod/api/GITHUB_SERVICE_INTERNAL_SECRET`,
+`/mitig8it/prod/api/ANALYSIS_SERVICE_INTERNAL_SECRET`,
+`/mitig8it/prod/github/GITHUB_SERVICE_INTERNAL_SECRET` and
+`/mitig8it/prod/analysis/ANALYSIS_SERVICE_INTERNAL_SECRET`.
+`infrastructure/aws/set-secrets.sh` generates one value and writes it to all four.
+`render-env.sh` copies them into each container's env file on every deploy. There is no
+Actions-secret copy. See [the AWS deployment doc](../deployment/aws.md#secrets-in-ssm).
 
-The smoke calls the API's protected `GET /internal/dependencies` endpoint. The API then
-invokes each service's authenticated application `HealthCheck`, so this proves the
-shared secret, Cloud Run identity path, gRPC transport, and both deployed dependencies;
-the standard unauthenticated process probe alone does not prove any of those things.
+Every release deploys all three services from one commit, so client and servers never
+run different versions for long. In compose the API waits for the GitHub and analysis
+containers to be healthy before it starts. A rollback runs `deploy.sh` with an older
+commit, which moves all three together.
 
-For initial rollout, deploy the API client before the enforcing servers. For rollback,
-roll back the receiving services before rolling the API back to a revision that omits
-the metadata. Rotation still requires an ordered deployment because each participant
-accepts one active value; rotating only one participant interrupts calls. Do not print
-the value or place it in shell history.
+The API's protected `GET /internal/dependencies` endpoint invokes each service's
+authenticated application `HealthCheck`, so it proves the shared secret, gRPC transport,
+and both deployed dependencies; the unauthenticated process probe alone does not. The
+`Deploy AWS` workflow does not call it: its smoke is the public `/health`. Call it by
+hand with the API's secret after a change to the secrets or transport.
 
-Current live-state warning (read-only inspection, 2026-10-20): production still mounts
-the previous internal value as a plain Cloud Run environment variable and does not yet
-have `codesentry-internal-secret` in Secret Manager. Apply the owner steps in the
-production-readiness runbook before running the new ordered workflow.
+Rotation requires every participant to change together, because each accepts one active
+value. `bash infrastructure/aws/set-secrets.sh --only GITHUB_SERVICE_INTERNAL_SECRET`
+generates a new value and writes it to all four parameters. Then redeploy so every env
+file is rewritten.
+Do not print the value or place it in shell history.
 
 ## Local verification
 
@@ -75,4 +78,4 @@ python -m pytest tests/test_grpc_internal_auth.py tests/test_grpc_contracts.py -
 Wire tests cover every application method, incorrect and duplicate credentials,
 unconfigured secrets, analysis credential precedence/fallback, correlation metadata,
 and the unauthenticated standard health probe. They establish application behavior;
-live IAM, TLS termination, and the deployed secret values need the rollout checks above.
+the deployed secret values need the checks above.

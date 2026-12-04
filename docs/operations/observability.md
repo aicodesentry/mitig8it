@@ -1,19 +1,19 @@
 # Observability
 
-> The API's metrics are now collected. See [runbooks/observability.md](../runbooks/observability.md)
-> for the deployed path: a managed Prometheus sidecar scrapes the API into Cloud
-> Monitoring, and the alert policies in `infrastructure/monitoring/` read it. This page
-> covers what remains unwired: the local Prometheus and Grafana Agent configurations,
-> the unscraped github and analysis services, and trace export.
+> On AWS, container logs go to CloudWatch (`/mitig8it/prod`). Metrics are emitted but
+> nothing collects them, and no alert is deployed. See
+> [runbooks/observability.md](../runbooks/observability.md) for the metrics, the alert
+> definitions and how to read the logs. This page covers the configurations in the
+> repository that are not wired to the deployment.
 
 Current state:
 
 - `infrastructure/prometheus/prometheus.yml` targets the Docker Compose hostnames `api-service:3000`, `github-service:3002`, and `analysis-service:8001`. It scrapes nothing that is deployed.
 - `infrastructure/grafana-agent/agent.yaml` is a Grafana Agent scrape and remote-write config. No workflow and no compose service references it, and its Dockerfile still mentions a platform the project no longer uses.
-- `infrastructure/remediation/grafana/alerts/remediation-rules.yaml` now holds three rules that all query metrics the API emits. Nothing in this repository provisions them into Grafana; the Cloud Monitoring policies in `infrastructure/monitoring/` are the provisioned path. `dashboards/remediation-overview.json` is still a file nothing installs.
-- No deploy workflow sets `OTEL_EXPORTER_OTLP_ENDPOINT`, so the OpenTelemetry instrumentation in the API, the API worker, and the repair service is inert in the deployment. The compose `otel-collector` receives spans locally and keeps nothing.
-- The public `/metrics` route requires `x-internal-secret` in production, so any external scraper needs that token in its `authorization` block. The managed Prometheus sidecar does not: it reads a separate loopback listener on port 9091 that carries no header and is not reachable from outside the instance.
-- The github and analysis services expose `/metrics` and nothing scrapes them. Only `codesentry-api` runs the sidecar.
+- `infrastructure/remediation/grafana/alerts/remediation-rules.yaml` holds three rules that all query metrics the API emits. Nothing in this repository provisions them into Grafana. `dashboards/remediation-overview.json` is still a file nothing installs.
+- The AWS compose file does not set `OTEL_EXPORTER_OTLP_ENDPOINT`, so the OpenTelemetry instrumentation in the API, the API worker, and the repair service is inert in the deployment. The compose `otel-collector` receives spans locally and keeps nothing.
+- The public `/metrics` route requires `x-internal-secret` in production, so any external scraper needs that token in its `authorization` block.
+- The API, github and analysis services expose `/metrics` and nothing scrapes any of them.
 
 ## Grafana Agent scrape config
 

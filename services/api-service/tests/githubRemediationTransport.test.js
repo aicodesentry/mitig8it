@@ -5,10 +5,6 @@ const grpc = require('@grpc/grpc-js');
 const githubPb = require('../src/grpc/generated/github_pb');
 
 jest.mock('axios', () => ({ create: jest.fn() }));
-jest.mock('../src/clients/grpcConnection', () => ({
-  ...jest.requireActual('../src/clients/grpcConnection'),
-  getIdentityToken: jest.fn(async () => 'id-token'),
-}));
 
 const axios = require('axios');
 const { GitHubGrpcClient } = require('../src/clients/githubGrpcClient');
@@ -108,8 +104,7 @@ describe('transport selection', () => {
     await new GitHubRemediationClient().snapshot({ pull_number: 1 });
     expect(restInstance.post).toHaveBeenCalledWith(
       '/internal/github/remediation/snapshot',
-      { pull_number: 1 },
-      { headers: {} }
+      { pull_number: 1 }
     );
   });
 });

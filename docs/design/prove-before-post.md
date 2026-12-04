@@ -54,9 +54,9 @@ Read the verified line literally, because it is written literally.
 **It is not an isolated sandbox.** The test runs as ordinary subprocesses, in the repair container
 or in your runner, with no network, kernel or filesystem isolation. Every candidate the product
 has produced, in the App and in the Action alike, is labelled `development_unverified`. The
-comment says "development sandbox" rather than "isolated sandbox" for that reason. The isolated
-Cloud Run Job driver is written and the `isolated_job` level exists; whether Cloud Run permits the
-user namespace it depends on is decided by a smoke test that has not run.
+comment says "development sandbox" rather than "isolated sandbox" for that reason. There is no
+isolated driver for the AWS deployment, so the App does not run repairs in production at all; the
+Cloud Run Job driver that targeted the deleted GCP project is being removed.
 
 **It is not a proof of correctness.** It is two test results. The repair closes the specific defect
 the finding named, and the behaviour check still passes. It does not establish that the repair is

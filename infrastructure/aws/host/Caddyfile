@@ -1,0 +1,49 @@
+# Public entry point. API_HOST is the API name (api.mitig8it.com); APEX_HOST
+# (mitig8it.com) is redirected to FRONTEND_URL (https://www.mitig8it.com).
+# Caddy gets and renews the certificate itself; state lives in the caddy_data volume.
+#
+# Two kinds of traffic reach this host:
+# - Browser traffic through CloudFront (/api, /auth, /health). CloudFront adds
+#   X-Origin-Verify, and the real client address arrives in CloudFront-Viewer-Address
+#   ("ip:port"). Without this, the API would rate-limit by CloudFront edge IP.
+# - Direct traffic, mainly GitHub webhooks. Caddy sets X-Forwarded-For to the
+#   connecting address and ignores any client-supplied value.
+
+{$API_HOST} {
+	encode gzip
+
+	@cloudfront {
+		header X-Origin-Verify {$ORIGIN_VERIFY_SECRET}
+		header_regexp viewer CloudFront-Viewer-Address ^\[?([0-9a-fA-F:.]+?)\]?:[0-9]+$
+	}
+
+	handle @cloudfront {
+		reverse_proxy api:3000 {
+			header_up X-Forwarded-For {re.viewer.1}
+			header_up -X-Origin-Verify
+		}
+	}
+
+	handle {
+		reverse_proxy api:3000 {
+			header_up -X-Origin-Verify
+		}
+	}
+
+	# Drop the CloudFront shared secret from access logs (CloudWatch).
+	log {
+		output stdout
+		format filter {
+			wrap json
+			fields {
+				request>headers>X-Origin-Verify delete
+			}
+		}
+	}
+}
+
+# Bare domain: IONOS cannot point an apex at CloudFront, so its A record points
+# here and Caddy redirects to the www frontend.
+{$APEX_HOST} {
+	redir {$FRONTEND_URL}{uri} permanent
+}

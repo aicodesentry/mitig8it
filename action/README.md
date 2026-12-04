@@ -175,8 +175,8 @@ character hex string in a pull request comment is noise to everyone who is not f
 **The App reports no version, and this change does not give it one.** Its review footer carries the
 run id (`Analyzed by Mitig8it · Run a1b2c3d4 · ...`), which identifies that one review in its
 database and is the right thing to quote in a bug report against the App. There is no released App
-version to name: it is deployed continuously from `main` to Cloud Run, each deployment identified by
-a commit and a revision, and `"version": "1.0.0"` in `services/api-service/package.json` has never
+version to name: it is deployed from `main` to AWS by a manual workflow, each deployment identified by
+the commit its images are tagged with, and `"version": "1.0.0"` in `services/api-service/package.json` has never
 been bumped and is not surfaced anywhere. Printing it would be inventing a version, so the App keeps
 the run id.
 

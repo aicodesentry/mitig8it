@@ -110,4 +110,4 @@ src/
 | `VITE_API_URL` | API service URL. Local default: `http://localhost:3000`. |
 | `VITE_ANALYSIS_SERVICE_URL` | Optional override for direct analysis-service experiments; defaults to `VITE_API_URL`. |
 
-The production Firebase build uses GitHub Actions in `.github/workflows/deploy-frontend-firebase.yml`.
+The production build runs in the `frontend` job of `.github/workflows/deploy-aws.yml`, with `VITE_API_URL` empty so the browser calls the API on its own origin. The build is uploaded to S3 and served by CloudFront at `https://www.mitig8it.com`; see [AWS deployment](../deployment/aws.md).

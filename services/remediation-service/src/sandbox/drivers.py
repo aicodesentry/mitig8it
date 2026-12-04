@@ -1,12 +1,11 @@
 """One place that turns `SANDBOX_DRIVER` into a driver.
 
 The HTTP broker and the in-process broker both have to honour the same variable. They did
-not: `broker_app` read it while the in-process broker, which is what the Cloud Run deployment
-actually runs, always built the local subprocess driver. Setting `SANDBOX_DRIVER` on that
-deployment therefore changed nothing. Both now come through here.
+not: `broker_app` read it while the in-process broker always built the local subprocess
+driver, so setting `SANDBOX_DRIVER` for the in-process broker changed nothing. Both now come
+through here.
 
-Every import is deferred. The local driver path must not need `kubernetes`, and neither the
-local nor the Kubernetes path must need `google-cloud-run` or `google-cloud-storage`.
+Every import is deferred, so the local driver path does not need `kubernetes`.
 """
 from __future__ import annotations
 
@@ -15,8 +14,7 @@ from typing import Any
 
 KUBERNETES_DRIVER = "kubernetes"
 LOCAL_DRIVER = "local"
-CLOUD_RUN_JOB_DRIVER = "cloud_run_job"
-DRIVER_KINDS = (KUBERNETES_DRIVER, LOCAL_DRIVER, CLOUD_RUN_JOB_DRIVER)
+DRIVER_KINDS = (KUBERNETES_DRIVER, LOCAL_DRIVER)
 
 
 class DriverSelectionError(ValueError):
@@ -52,10 +50,6 @@ def build_driver(kind: str | None = None) -> Any:
         from .local_driver import LocalSubprocessDriver
 
         return LocalSubprocessDriver()
-    if selected == CLOUD_RUN_JOB_DRIVER:
-        from .cloud_run_job_driver import CloudRunJobDriver
-
-        return CloudRunJobDriver()
     from .kubernetes_driver import KubernetesJobDriver
 
     return KubernetesJobDriver()

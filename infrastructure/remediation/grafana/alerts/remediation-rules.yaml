@@ -13,8 +13,8 @@
 # incident. Import these with each rule's declared noDataState; do not let Grafana
 # apply its "Alerting" default to a rule that asks for OK.
 #
-# The Cloud Monitoring equivalents live in infrastructure/monitoring/*.tf, so the owner
-# can be paged without standing up Grafana at all. Keep the two in step.
+# The Cloud Monitoring equivalents that used to live in infrastructure/monitoring/ were
+# removed with the Google Cloud deployment. Nothing else pages on these questions now.
 groups:
   - name: mitig8it-reviews
     interval: 1m

@@ -1,0 +1,369 @@
+# AWS release, run by hand. CI must be green for the exact commit, and the backend
+# lands and answers /health before the public frontend moves.
+#
+# Backend: four images to ECR tagged with the full commit SHA, the host files in
+# infrastructure/aws/host/ to S3, then SSM runs /opt/mitig8it/deploy.sh <sha> on the
+# instance. Frontend: Vite build to the S3 bucket behind CloudFront, then invalidate.
+name: Deploy AWS
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Commit SHA (or ref) to deploy. Empty deploys the dispatched commit.'
+        type: string
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+  actions: read
+  id-token: write
+
+concurrency:
+  group: deploy-aws
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: us-east-2
+  AWS_ACCOUNT_ID: '219244752688'
+
+jobs:
+  verify-ci:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      sha: ${{ steps.resolve.outputs.sha }}
+    steps:
+      # The input can be a short SHA or a ref; everything downstream (image tags, the
+      # CI lookup, deploy.sh) needs the full 40-character commit SHA.
+      - name: Resolve the commit to deploy
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_REF: ${{ inputs.ref }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "$INPUT_REF" ]; then
+            SHA="$GITHUB_SHA"
+          else
+            SHA=$(gh api "repos/$GITHUB_REPOSITORY/commits/$INPUT_REF" --jq .sha)
+          fi
+          if ! [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Could not resolve '$INPUT_REF' to a full commit SHA (got '$SHA')." >&2
+            exit 1
+          fi
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "Deploying $SHA"
+
+      - name: Require a successful CI run for this exact commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.resolve.outputs.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          SUCCESSFUL_RUNS=$(gh run list \
+            --repo "$GITHUB_REPOSITORY" \
+            --workflow CI \
+            --commit "$SHA" \
+            --branch main \
+            --event push \
+            --limit 20 \
+            --json conclusion \
+            --jq 'map(select(.conclusion == "success")) | length')
+          if [ "$SUCCESSFUL_RUNS" -lt 1 ]; then
+            echo "No successful CI run on main exists for commit $SHA." >&2
+            exit 1
+          fi
+
+  build-images:
+    needs: verify-ci
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - service: api-service
+            dockerfile: Dockerfile.prod
+          - service: github-service
+            dockerfile: Dockerfile.prod
+          - service: analysis-service
+            dockerfile: Dockerfile.prod
+          - service: remediation-service
+            dockerfile: Dockerfile
+    env:
+      DEPLOY_SHA: ${{ needs.verify-ci.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.verify-ci.outputs.sha }}
+
+      - name: Enforce quality evidence before shipping
+        uses: ./.github/actions/quality-readiness
+        with:
+          environment: production
+          component: all
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Log in to ECR
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@7290e214a610b32bc0eef81748948b6d466a8783 # v2.2.0
+
+      - name: Set image name
+        shell: bash
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+        run: |
+          set -euo pipefail
+          EXPECTED="${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com"
+          if [ "$REGISTRY" != "$EXPECTED" ]; then
+            echo "ECR registry is $REGISTRY, expected $EXPECTED. Wrong account or region." >&2
+            exit 1
+          fi
+          echo "IMAGE=${REGISTRY}/mitig8it/${{ matrix.service }}:${DEPLOY_SHA}" >> "$GITHUB_ENV"
+
+      - name: Build image
+        run: |
+          docker build --platform linux/amd64 \
+            -f "./services/${{ matrix.service }}/${{ matrix.dockerfile }}" \
+            -t "$IMAGE" "./services/${{ matrix.service }}"
+
+      - name: Assert migrations are in the release image
+        if: matrix.service == 'api-service'
+        run: docker run --rm "$IMAGE" sh -c 'ls migrations/*.sql'
+
+      - name: Assert the pinned Node runtime is in the release image
+        if: matrix.service == 'remediation-service'
+        run: docker run --rm --entrypoint node "$IMAGE" --version
+
+      - name: Push image
+        run: docker push "$IMAGE"
+
+  deploy-backend:
+    needs: [verify-ci, build-images]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      DEPLOY_SHA: ${{ needs.verify-ci.outputs.sha }}
+      DEPLOY_BUCKET: ${{ vars.AWS_DEPLOY_BUCKET }}
+      INSTANCE_ID: ${{ vars.AWS_INSTANCE_ID }}
+      API_HOST: ${{ vars.AWS_API_HOST }}
+      APEX_HOST: ${{ vars.AWS_APEX_HOST }}
+      FRONTEND_URL: ${{ vars.AWS_FRONTEND_URL }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.verify-ci.outputs.sha }}
+
+      - name: Check required variables
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in DEPLOY_BUCKET INSTANCE_ID API_HOST APEX_HOST FRONTEND_URL; do
+            if [ -z "${!name}" ]; then
+              echo "Missing repository variable for $name" >&2
+              exit 1
+            fi
+          done
+          if [ ! -d infrastructure/aws/host ]; then
+            echo "infrastructure/aws/host/ does not exist at $DEPLOY_SHA" >&2
+            exit 1
+          fi
+
+      - name: Enforce quality evidence before shipping
+        uses: ./.github/actions/quality-readiness
+        with:
+          environment: production
+          component: all
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Upload host files
+        run: aws s3 sync infrastructure/aws/host/ "s3://${DEPLOY_BUCKET}/host/" --delete
+
+      - name: Run deploy.sh on the instance (SSM)
+        shell: bash
+        run: |
+          set -euo pipefail
+          SCRIPT="set -e; aws s3 sync s3://${DEPLOY_BUCKET}/host/ /opt/mitig8it/ --exact-timestamps; chmod +x /opt/mitig8it/*.sh; DEPLOY_API_HOST=${API_HOST} DEPLOY_APEX_HOST=${APEX_HOST} DEPLOY_FRONTEND_URL=${FRONTEND_URL} /opt/mitig8it/deploy.sh ${DEPLOY_SHA}"
+          PARAMS=$(jq -nc --arg c "$SCRIPT" '{commands: [$c], executionTimeout: ["900"]}')
+          COMMAND_ID=$(aws ssm send-command \
+            --instance-ids "$INSTANCE_ID" \
+            --document-name AWS-RunShellScript \
+            --comment "mitig8it deploy ${DEPLOY_SHA:0:12}" \
+            --timeout-seconds 600 \
+            --parameters "$PARAMS" \
+            --query 'Command.CommandId' --output text)
+          echo "SSM command $COMMAND_ID"
+
+          # get-command-invocation returns InvocationDoesNotExist for a few seconds after
+          # send-command, so an error there is retried until the deadline, not fatal.
+          DEADLINE=$(( $(date +%s) + 900 ))
+          STATUS=""
+          while :; do
+            if OUT=$(aws ssm get-command-invocation \
+                --command-id "$COMMAND_ID" --instance-id "$INSTANCE_ID" \
+                --output json 2>/dev/null); then
+              STATUS=$(jq -r '.Status' <<<"$OUT")
+              case "$STATUS" in
+                Pending|InProgress|Delayed|Cancelling) ;;
+                *) break ;;
+              esac
+            fi
+            if [ "$(date +%s)" -ge "$DEADLINE" ]; then
+              echo "Timed out after 15 minutes waiting for SSM command $COMMAND_ID (last status: ${STATUS:-unknown})." >&2
+              break
+            fi
+            sleep 10
+          done
+
+          if [ -n "${OUT:-}" ]; then
+            echo "----- stdout -----"
+            jq -r '.StandardOutputContent' <<<"$OUT"
+            echo "----- stderr -----"
+            jq -r '.StandardErrorContent' <<<"$OUT"
+          fi
+          if [ "$STATUS" != "Success" ]; then
+            echo "deploy.sh did not succeed: status ${STATUS:-unknown}." >&2
+            exit 1
+          fi
+
+      - name: Smoke (https://API_HOST/health)
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 20); do
+            CODE=$(curl -sS -o /dev/null -w '%{http_code}' \
+              --connect-timeout 10 --max-time 30 "https://${API_HOST}/health" || true)
+            if [ "$CODE" = "200" ]; then
+              echo "Health check passed on attempt $attempt."
+              exit 0
+            fi
+            echo "Attempt $attempt: /health returned ${CODE:-no response}, retrying."
+            sleep 15
+          done
+          echo "https://${API_HOST}/health never returned 200." >&2
+          exit 1
+
+  frontend:
+    needs: [verify-ci, deploy-backend]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      FRONTEND_BUCKET: ${{ vars.AWS_FRONTEND_BUCKET }}
+      DISTRIBUTION_ID: ${{ vars.AWS_CLOUDFRONT_DISTRIBUTION_ID }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.verify-ci.outputs.sha }}
+
+      - name: Check required variables
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in FRONTEND_BUCKET DISTRIBUTION_ID; do
+            if [ -z "${!name}" ]; then
+              echo "Missing repository variable for $name" >&2
+              exit 1
+            fi
+          done
+
+      - name: Enforce quality evidence before shipping
+        uses: ./.github/actions/quality-readiness
+        with:
+          environment: production
+          component: all
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      # VITE_API_URL is the only import.meta.env value the frontend reads
+      # (frontend/src/services/api.js).
+      - name: Build frontend
+        working-directory: frontend
+        env:
+          # Empty means same origin: CloudFront routes /api, /auth and /health to
+          # the API, so the session cookie stays first-party.
+          VITE_API_URL: ''
+        run: npm run build
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      # Hashed assets first and cached forever, then everything else with no-cache, so
+      # index.html never points at an asset that is not there yet. The last sync only
+      # prunes files that are no longer in the build.
+      - name: Upload to S3
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -d frontend/dist/assets ]; then
+            aws s3 sync frontend/dist/assets "s3://${FRONTEND_BUCKET}/assets" \
+              --cache-control 'public, max-age=31536000, immutable'
+          fi
+          aws s3 sync frontend/dist "s3://${FRONTEND_BUCKET}" \
+            --exclude 'assets/*' \
+            --cache-control 'no-cache'
+          aws s3 cp frontend/dist/index.html "s3://${FRONTEND_BUCKET}/index.html" \
+            --cache-control 'no-cache' --content-type 'text/html; charset=utf-8'
+          aws s3 sync frontend/dist "s3://${FRONTEND_BUCKET}" --delete
+
+      - name: Invalidate CloudFront
+        shell: bash
+        run: |
+          set -euo pipefail
+          INVALIDATION_ID=$(aws cloudfront create-invalidation \
+            --distribution-id "$DISTRIBUTION_ID" \
+            --paths '/*' \
+            --query 'Invalidation.Id' --output text)
+          echo "Invalidation $INVALIDATION_ID"
+          aws cloudfront wait invalidation-completed \
+            --distribution-id "$DISTRIBUTION_ID" --id "$INVALIDATION_ID"
+
+      - name: Smoke through CloudFront (FRONTEND_URL/health and the SPA)
+        shell: bash
+        env:
+          FRONTEND_URL: ${{ vars.AWS_FRONTEND_URL }}
+        run: |
+          set -euo pipefail
+          base="${FRONTEND_URL%/}"
+          for path in /health / /dashboard; do
+            CODE=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 30 "${base}${path}" || true)
+            echo "${path} -> ${CODE}"
+            [ "$CODE" = "200" ] || { echo "${base}${path} did not return 200" >&2; exit 1; }
+          done

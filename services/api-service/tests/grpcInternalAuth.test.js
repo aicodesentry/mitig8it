@@ -6,7 +6,7 @@ const { GitHubServiceService } = require('../src/grpc/generated/github_grpc_pb')
 const requestContext = require('../src/utils/requestContext');
 
 const originalEnv = {};
-const envKeys = ['GITHUB_SERVICE_INTERNAL_SECRET', 'ANALYSIS_SERVICE_INTERNAL_SECRET', 'GRPC_TRANSPORT_TLS'];
+const envKeys = ['GITHUB_SERVICE_INTERNAL_SECRET', 'ANALYSIS_SERVICE_INTERNAL_SECRET'];
 const received = [];
 let server;
 let analysis;
@@ -14,7 +14,6 @@ let github;
 
 beforeAll(async () => {
   for (const name of envKeys) originalEnv[name] = process.env[name];
-  process.env.GRPC_TRANSPORT_TLS = 'false';
   server = new grpc.Server();
   for (const service of [AnalysisServiceService, GitHubServiceService]) {
     server.addService(service, Object.fromEntries(Object.entries(service).map(([method, definition]) => [

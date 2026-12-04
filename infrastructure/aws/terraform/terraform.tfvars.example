@@ -1,0 +1,18 @@
+# Copy to terraform.tfvars and change only what you need. Every value below is
+# the default, so an empty terraform.tfvars also works.
+
+account_id = "219244752688"
+region     = "us-east-2"
+
+instance_type          = "t3.small"
+root_volume_size_gb    = 30
+docker_compose_version = "v2.39.4"
+
+github_repository = "aicodesentry/mitig8it"
+github_branch     = "main"
+
+# Set false if the account already has the token.actions.githubusercontent.com provider.
+create_github_oidc_provider = true
+
+frontend_domain = "www.mitig8it.com"
+api_domain      = "api.mitig8it.com"

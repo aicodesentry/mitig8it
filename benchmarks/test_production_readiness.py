@@ -75,7 +75,7 @@ def test_packaged_release_admission_is_identical_in_all_node_services():
 
 
 def test_every_external_shipping_job_checks_local_readiness_first():
-    shipping_pattern = re.compile(r"docker push|gcloud run deploy|firebase-tools@\S+ deploy|gh release create|kubectl apply|helm (?:upgrade|install)")
+    shipping_pattern = re.compile(r"docker push|aws s3 (?:sync|cp)|aws ssm send-command|gh release create|kubectl apply|helm (?:upgrade|install)")
     found = []
     for path in (ROOT / ".github/workflows").glob("*.yml"):
         workflow = yaml.safe_load(path.read_text())
@@ -90,7 +90,7 @@ def test_every_external_shipping_job_checks_local_readiness_first():
                      or ("-m benchmarks.production_readiness" in step.get("run", "")
                          and "--report-only" not in step["run"] and "--compatibility" not in step["run"])]
             assert gates and min(gates) < min(writes), f"{path.name}/{job_name} can ship without evidence"
-    assert len(found) >= 6
+    assert {("deploy-aws.yml", job) for job in ("build-images", "deploy-backend", "frontend")} <= set(found)
 
 
 def test_composite_has_no_production_compatibility_fallback():
@@ -103,33 +103,14 @@ def test_composite_has_no_production_compatibility_fallback():
     assert "|| true" not in commands
 
 
-@pytest.mark.parametrize("filename", ["deploy-production.yml", "deploy-staging.yml"])
-def test_ordered_deployment_callers_allow_the_permissions_requested_by_reusable_jobs(filename):
-    caller = yaml.safe_load((ROOT / ".github/workflows" / filename).read_text())
-    checked = 0
-    for name, job in caller["jobs"].items():
-        reusable = job.get("uses", "")
-        if not reusable.startswith("./.github/workflows/"):
-            continue
-        called = yaml.safe_load((ROOT / reusable).read_text())
-        allowed = job.get("permissions", caller.get("permissions", {}))
-        for called_job in called["jobs"].values():
-            requested = called_job.get("permissions", called.get("permissions", {}))
-            if requested.get("id-token") == "write":
-                checked += 1
-                assert allowed.get("id-token") == "write", (
-                    f"{filename}/{name} cannot delegate the id-token: write permission requested by {reusable}"
-                )
-    assert checked >= 5, "API, analysis, GitHub, remediation, and dependency smoke must be checked"
-    assert {scope for scope, access in caller["permissions"].items() if access == "write"} == {"id-token"}
-
-
-@pytest.mark.parametrize("filename,job", [
-    ("deploy-production.yml", "verify-ci"),
-    ("deploy-staging.yml", "authorize"),
-])
-def test_deployment_preflight_jobs_do_not_receive_oidc_or_write_permissions(filename, job):
-    caller = yaml.safe_load((ROOT / ".github/workflows" / filename).read_text())
-    permissions = caller["jobs"][job].get("permissions", caller["permissions"])
+def test_deployment_preflight_job_does_not_receive_oidc_or_write_permissions():
+    workflow = yaml.safe_load((ROOT / ".github/workflows/deploy-aws.yml").read_text())
+    permissions = workflow["jobs"]["verify-ci"].get("permissions", workflow["permissions"])
     assert permissions.get("id-token", "none") == "none"
     assert all(access in {"read", "none"} for access in permissions.values())
+
+
+def test_aws_deploy_only_writes_through_oidc():
+    workflow = yaml.safe_load((ROOT / ".github/workflows/deploy-aws.yml").read_text())
+    for permissions in [workflow["permissions"], *(job.get("permissions", {}) for job in workflow["jobs"].values())]:
+        assert {scope for scope, access in permissions.items() if access == "write"} <= {"id-token"}

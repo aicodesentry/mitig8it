@@ -12,6 +12,11 @@ Status: implementation specification; no infrastructure or product changes appli
 > identity. Sections 1, 6 (the apply and merge endpoints) and the W12 row are read as
 > history; everything about generation, verification, evidence and publication still
 > describes the system. See [the progress ledger](agentic-remediation-progress.md).
+>
+> Also superseded, 2026-12-04: the infrastructure choices below (Cloud Tasks, GCS, GKE
+> Sandbox, a GCP project and Workload Identity) assumed GCP. Production now runs on AWS
+> and the GCP project is deleted, so none of them exist, and the remediation service does
+> not run in production. See [deployment/aws.md](../deployment/aws.md).
 
 ## 1. Outcome and scope
 

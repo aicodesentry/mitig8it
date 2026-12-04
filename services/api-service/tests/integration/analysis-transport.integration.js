@@ -10,7 +10,6 @@ assert.match(process.env.ANALYSIS_SERVICE_URL || '', /^http:\/\/(127\.0\.0\.1|lo
 assert.match(process.env.ANALYSIS_GRPC_URL || '', /^(127\.0\.0\.1|localhost):\d+$/);
 process.env.NODE_ENV = 'test';
 process.env.JWT_SECRET = 'transport-local-fixture';
-process.env.GRPC_TRANSPORT_TLS = 'false';
 process.env.INTERNAL_SERVICE_TRANSPORT = 'http';
 const { pool } = require('../../src/config/database');
 const { callAnalysisTier } = require('../../src/services/prAnalysisOrchestrator');

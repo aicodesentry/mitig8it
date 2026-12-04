@@ -2,7 +2,7 @@
 
 Mitig8it is a GitHub-native security reviewer for pull requests. It receives GitHub App webhooks, analyzes the changed files of a pull request with a three-tier detection pipeline, stores findings in PostgreSQL, and posts inline comments and a check run back to GitHub. When remediation is enabled it also generates repairs for the findings it supports, verifies each one against a generated regression test that must fail on the original code and pass on the patched code, and publishes the verified fix under its finding as a GitHub suggestion block. Applying a fix and merging a pull request are human actions on GitHub: the App holds no write access to repository contents, so it cannot commit to a branch or merge a pull request.
 
-The repository is still named `codesentry` and some environment variables, package names, metrics, and Cloud Run resources still use the CodeSentry name. Treat Mitig8it as the product name and CodeSentry as the current infrastructure and code namespace.
+The repository is still named `codesentry` and some environment variables, package names, and metrics still use the CodeSentry name. Treat Mitig8it as the product name and CodeSentry as the current infrastructure and code namespace.
 
 ## Components
 
@@ -189,37 +189,34 @@ CI runs Gitleaks, dependency review on pull requests, Bandit, every suite above,
 
 ## Deployment
 
-Production deploys are manual, ordered releases that first verify successful CI for the
-exact commit. Staging follows successful CI on `staging`. Every component uses that exact
-ref, enforces quality-readiness evidence, authenticates through Workload Identity
-Federation, and completes service plus authenticated cross-service smoke checks before
-the frontend is released.
+Production runs on AWS. Deploys are manual: `deploy-aws.yml` runs from `main`, verifies
+successful CI for the exact commit, enforces quality-readiness evidence, and authenticates
+to AWS through GitHub OIDC. There is no staging environment.
 
-| Component | Target | Workflow |
-| --- | --- | --- |
-| Frontend | Firebase Hosting | `deploy-frontend-firebase.yml` |
-| API service | Cloud Run `codesentry-api` | `deploy-api-cloudrun.yml` |
-| GitHub service | Cloud Run `codesentry-github` | `deploy-github-cloudrun.yml` |
-| Analysis service | Cloud Run `codesentry-analysis` | `deploy-analysis-cloudrun.yml` |
-| Remediation service | Cloud Run `codesentry-remediation` | `deploy-remediation-cloudrun.yml` |
+| Component | Target |
+| --- | --- |
+| Frontend | S3 bucket behind CloudFront, `www.mitig8it.com` |
+| API service | `api` container on one EC2 host, behind Caddy, `api.mitig8it.com` |
+| GitHub service | `github` container on the same host, private gRPC |
+| Analysis service | `analysis` container on the same host, private gRPC |
+| Remediation service | image built and pushed, not started in production |
 
-Backend images go to Google Artifact Registry. Runtime secrets come from GCP Secret
-Manager. `codesentry-database-url` is used only for migrations and role provisioning;
-the API mounts the restricted `codesentry-database-runtime-url`. The API and frontend
-are public; GitHub, analysis, and remediation require Cloud Run IAM plus application auth.
+Backend images go to ECR. Runtime secrets come from SSM Parameter Store under
+`/mitig8it/prod/`. `DATABASE_MIGRATION_URL` is used only by `deploy.sh` for migrations
+and role provisioning; the API runs with the restricted `DATABASE_URL`. Only Caddy
+publishes ports; the GitHub and analysis services are reachable only on the private
+compose network and still require application auth. The database is Neon Postgres.
 
-The production API keeps one instance warm; staging and the other services scale to zero.
-The remediation control plane remains single-instance with a local execution store, but
-the production orchestrator selects the separately isolated Cloud Run Job sandbox and
-requires fresh release evidence before deployment.
+The remediation service does not run in production: it refuses the unisolated local
+sandbox there, and AWS has no isolated sandbox for it.
 
-See [docs/deployment/cloud-run-firebase.md](../deployment/cloud-run-firebase.md).
+See [docs/deployment/aws.md](../deployment/aws.md).
 
 ### Single-instance development deployment
 
-One Cloud Run instance per service, no separate worker and no separate broker. It exists so the feature can be enabled on a repository the operator owns, in development-verification mode. It is not a production configuration and produces no release evidence. The full variable list for the API and the repair service, the authentication layout, and the limits of the mode are in [docs/runbooks/remediation.md](../runbooks/remediation.md).
+One instance of the repair service, no separate worker and no separate broker. It exists so the feature can be enabled on a repository the operator owns, in development-verification mode. It is not a production configuration, produces no release evidence, and is not deployed on AWS. The full variable list for the API and the repair service, the authentication layout, and the limits of the mode are in [docs/runbooks/remediation.md](../runbooks/remediation.md).
 
-Its limits, in short: every result is `development_unverified`; repository checks run as ordinary subprocesses inside the repair container with no isolation; the execution store is a per-instance SQLite file on ephemeral storage that does not survive a revision or an instance replacement; and it must only be enabled on repositories whose contents the operator controls, because the repository's own commands execute inside the service container.
+Its limits, in short: every result is `development_unverified`; repository checks run as ordinary subprocesses inside the repair container with no isolation; the execution store is a per-instance SQLite file that does not survive a container replacement; and it must only be enabled on repositories whose contents the operator controls, because the repository's own commands execute inside the service container.
 
 ## Status
 
@@ -238,7 +235,7 @@ Development-grade today:
 - All repair verification. `development_unverified` is the only level produced so far, on the local subprocess driver with no isolation.
 - The single-instance deployment: one instance, one concurrent request, per-instance SQLite state on ephemeral storage.
 - The evaluation corpus: 59 authored fixtures (46 supported repairs, 9 negatives, 4 adversarial) against the release manifest's requirement of 120 externally reviewed cases, with no external review signatures.
-- Observability. Traces, metrics, and alert rules are written and redacted, but no collector endpoint, scrape target, or alert rule is wired to a backend in any deploy workflow.
+- Observability. Container logs go to CloudWatch. Traces, metrics, and alert rules are written and redacted, but no collector endpoint, scrape target, or alert rule is wired to a backend in production.
 - Retention, deletion, and restore procedures, which are documented but have never been exercised.
 
 The full record of what has been observed, with each number traceable to a pull request or a run, is the ledger: [docs/architecture/agentic-remediation-progress.md](../architecture/agentic-remediation-progress.md). Known engineering debt that was deliberately deferred is listed in [docs/architecture/known-debt.md](../architecture/known-debt.md).
@@ -251,7 +248,7 @@ All project documentation lives under [docs/](../README.md):
 docs/
   getting-started/   local setup, environment variables, GitHub App setup
   architecture/      system overview, guardrails, limitations, remediation ledger, known debt
-  deployment/        CI/CD, Cloud Run and Firebase deployment, rollout notes
+  deployment/        CI/CD, AWS deployment, rollout notes
   services/          frontend, API, GitHub service, analysis service
   runbooks/          remediation operations
   operations/        scripts, benchmarks, observability
@@ -265,6 +262,6 @@ Common entry points:
 - [Architecture Overview](../architecture/overview.md)
 - [Remediation Runbook](../runbooks/remediation.md)
 - [CI/CD Pipeline](../deployment/ci-cd-pipeline.md)
-- [Cloud Run and Firebase Deployment](../deployment/cloud-run-firebase.md)
+- [AWS Deployment](../deployment/aws.md)
 
 The dated documents under [`docs/history/`](../history/README.md) (`BUG-REVIEW-2026-09-05.md`, `PRODUCT-ANALYSIS-2026-08-08.md`, `DEVELOPER-READINESS-REVIEW-2026-08-14.md`, `EXECUTION-PLAN-2026-08-17.md`, `HARDENING-HANDOFF.md`, `HARDENING-TRACKER.md`, and the `TASK-0*.md` files) are historical records of reviews and work packages as they stood on their dates. They are kept as written and are not maintained against the current code.

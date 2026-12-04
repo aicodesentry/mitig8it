@@ -1208,8 +1208,6 @@ function isTransientInfrastructureError(error) {
   const message = String(error.message || '');
   if (/\b14 UNAVAILABLE\b/.test(message)) return true;
   if (/\b4 DEADLINE_EXCEEDED\b/.test(message)) return true;
-  // The observed Cloud Run failure: call credentials could not mint an identity token.
-  if (/\b2 UNKNOWN\b/.test(message) && /metadata token/i.test(message)) return true;
   if (/ECONNRESET|socket hang up|connection reset/i.test(message)) return true;
 
   return false;

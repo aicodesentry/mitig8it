@@ -255,7 +255,7 @@ class LocalSubprocessDriver:
             shutil.rmtree(workspace, ignore_errors=True)
             return self._incomplete(started, f"materializer_failed:{type(error).__name__}")
         # Dependencies are provided while the snapshot is being materialized, before the first
-        # check argv runs, exactly as the isolated drivers do it.
+        # check argv runs, exactly as the Kubernetes driver does it.
         site_packages = self._provide_dependencies(
             payload, repository, budget_seconds - (time.monotonic() - started), installs,
         )
@@ -382,7 +382,7 @@ class InProcessSandboxBroker:
             # OSError included deliberately: the driver touches the filesystem, and a raised
             # driver failure that escapes here ends the worker's attempt with the lease still
             # held instead of producing inconclusive evidence. RuntimeError covers every
-            # driver's own failure type (LocalExecutionError, CloudRunJobExecutionError,
-            # KubernetesExecutionError) without importing the cloud clients on this path.
+            # driver's own failure type (LocalExecutionError, KubernetesExecutionError)
+            # without importing the cluster client on this path.
             result = {"outcome": "inconclusive", "reason_code": "sandbox_execution_failed", "checks": []}
         return build_evidence(payload, result, self.driver.runner_identity(payload), self.driver.verification_level)

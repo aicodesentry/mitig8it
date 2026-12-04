@@ -37,7 +37,6 @@ from src.verification.static_assertion import (
 )
 from src.verification.verifier import (
     DEVELOPMENT_VERIFICATION_LEVEL,
-    ISOLATED_JOB_VERIFICATION_LEVEL,
     PRODUCTION_VERIFICATION_LEVEL,
     SANDBOX_VERIFICATION_LEVELS,
     STATIC_ASSERTION_NOT_PERMITTED,
@@ -156,7 +155,6 @@ def test_the_level_is_the_weakest_one_and_a_sandbox_may_not_claim_it():
     assert VERIFICATION_LEVEL_ORDER == (
         STATIC_ASSERTION_VERIFICATION_LEVEL,
         DEVELOPMENT_VERIFICATION_LEVEL,
-        ISOLATED_JOB_VERIFICATION_LEVEL,
         PRODUCTION_VERIFICATION_LEVEL,
     )
     assert VERIFICATION_LEVEL_ORDER.index(STATIC_ASSERTION_VERIFICATION_LEVEL) == 0

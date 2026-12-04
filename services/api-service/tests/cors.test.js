@@ -8,17 +8,18 @@ jest.mock('../src/config/database', () => ({
 const { createApp } = require('../src/app');
 
 describe('CORS configuration', () => {
-  test('allows the exact existing Firebase deployment origin', async () => {
-    const app = createApp();
-
-    const response = await request(app)
-      .options('/health')
+  test('rejects the retired Firebase deployment origin', async () => {
+    const response = await request(createApp()).options('/health')
       .set('Origin', 'https://codesentry-260311-9f2b.web.app')
       .set('Access-Control-Request-Method', 'GET');
+    expect(response.headers['access-control-allow-origin']).toBeUndefined();
+  });
 
-    expect(response.headers['access-control-allow-origin']).toBe(
-      'https://codesentry-260311-9f2b.web.app'
-    );
+  test('allows the www.mitig8it.com frontend origin', async () => {
+    const response = await request(createApp()).options('/health')
+      .set('Origin', 'https://www.mitig8it.com')
+      .set('Access-Control-Request-Method', 'GET');
+    expect(response.headers['access-control-allow-origin']).toBe('https://www.mitig8it.com');
   });
 
   test('allows mitig8it.com origin', async () => {

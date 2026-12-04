@@ -1,49 +1,45 @@
 # Remediation infrastructure staging definitions
 
-Nothing in this directory has been applied. The module creates only resources
-whose values are explicit inputs; it does not create a GCP project, cluster,
-KMS key, TLS certificate, secret, image, or control-plane endpoint.
+Nothing in this directory has been applied. It holds plain Kubernetes manifests
+(`kubernetes/`), the renderer that fills their required tokens
+(`render_kubernetes.py`), Grafana alert rules and dashboards (`grafana/`), and the
+local OpenTelemetry collector config (`otel/`). It creates no cluster, key, TLS
+certificate, secret, image, bucket or control-plane endpoint.
 
-`terraform/` provisions a bounded Cloud Tasks queue, Scheduler identity/job,
-and the durable remediation-artifact bucket. The bucket is versioned, prevents
-public access, uses the supplied existing CMEK key, deletes request artifacts
-under `remediation-inputs/` after seven days and results under
-`remediation-results/` after 30 days. It grants the GCS service agent CMEK use
-and binds only the remediation API and worker Workload Identities to create and
-read bucket objects.
+The Google Cloud Terraform that used to live in `terraform/` (Cloud Tasks queue,
+Scheduler job, the CMEK artifact bucket, Workload Identity bindings, and the
+Cloud Run Jobs sandbox) was deleted when production moved to AWS and the GCP
+project was deleted. Nothing replaces it yet.
 
-The repair service now persists durable request/result artifacts through
+The repair service persists durable request/result artifacts through
 `REMEDIATION_DATABASE_URL`, `REMEDIATION_ARTIFACT_BUCKET`, and
 `REMEDIATION_ARTIFACT_KMS_KEY`; the worker runs `python -m src.worker` in its
-own Deployment. This is distinct from sandbox input transfer: the current
-broker still limits its one-use Kubernetes Secret payload to 700 KB. A larger
-sandbox verification remains `unsupported`; never substitute GCS credentials,
-a mount, or runner egress for that capability.
-
-Cloud Tasks remains intentionally **unwired**: the present control plane polls
-its PostgreSQL outbox and has no enqueue/dispatch endpoint. The queue’s future
-per-task OIDC contract and Scheduler reconciler are defined so the handler can
-be added safely, but creating these resources does not start work.
+own Deployment. The artifact store in `src/executions.py` is still a Google
+Cloud Storage client, so the default `postgres` execution backend has no
+provisioned bucket after the Terraform removal. This is distinct from sandbox
+input transfer: the broker still limits its one-use Kubernetes Secret payload to
+700 KB. A larger sandbox verification remains `unsupported`; never substitute
+bucket credentials, a mount, or runner egress for that capability.
 
 ## Render and validate a deployment
 
 The checked-in Kustomize base deliberately has required `__TOKEN__` fields.
 Render it first; the renderer rejects mutable images, broad CIDRs, unknown
-tokens, and output paths inside the source tree. Use output values from
-Terraform for the two GCP service-account flags.
+tokens, and output paths inside the source tree. The two
+`--remediation-*-gcp-service-account` flags fill GKE Workload Identity
+annotations (`iam.gke.io/gcp-service-account`) on the API and worker service
+accounts. They are still required by the renderer and by the CI render check,
+and they have no effect on a cluster that is not GKE.
 
 ```sh
-terraform -chdir=infrastructure/remediation/terraform init
-terraform -chdir=infrastructure/remediation/terraform plan -var-file=staging.tfvars
-
 python infrastructure/remediation/render_kubernetes.py \
   --output /secure-render/remediation \
   --remediation-service-image 'REGISTRY/remediation@sha256:...' \
   --remediation-worker-image 'REGISTRY/remediation@sha256:...' \
   --sandbox-broker-image 'REGISTRY/remediation@sha256:...' \
   --otel-collector-image 'REGISTRY/collector@sha256:...' \
-  --remediation-api-gcp-service-account 'OUTPUT_FROM_TERRAFORM' \
-  --remediation-worker-gcp-service-account 'OUTPUT_FROM_TERRAFORM' \
+  --remediation-api-gcp-service-account 'SERVICE_ACCOUNT_EMAIL' \
+  --remediation-worker-gcp-service-account 'SERVICE_ACCOUNT_EMAIL' \
   --kubernetes-api-cidr 'CONTROL_PLANE_PRIVATE_CIDR' \
   --remediation-external-egress-cidr 'APPROVED_EGRESS_GATEWAY_CIDR' \
   --remediation-database-cidr 'POSTGRES_PRIVATE_CIDR'
@@ -54,12 +50,13 @@ kubectl apply --server-side --dry-run=server -f /secure-render/remediation.yaml
 Only a change-managed deploy operation may replace the final dry-run; this
 repository intentionally performs no deploy. The egress CIDR must identify a
 reviewed egress gateway/proxy, not `0.0.0.0/0`. That gateway is responsible for
-the separately reviewed provider, GCS, and telemetry upstream destinations.
+the separately reviewed provider, artifact storage, and telemetry upstream
+destinations.
 
 ## Production prerequisites
 
-- An existing GKE cluster with NetworkPolicy enforcement and a `gvisor`
-  RuntimeClass. Validate the runner has label `app=mitig8it-sandbox`; the
+- An existing Kubernetes cluster with NetworkPolicy enforcement and a `gvisor`
+  RuntimeClass backed by the `runsc` handler. Validate the runner has label `app=mitig8it-sandbox`; the
   namespace default-deny policy then blocks its network and metadata access.
 - Immutable repair-service, worker, broker, collector, and runner images. The
   runner digest must also be in `SANDBOX_ALLOWED_IMAGE_DIGESTS`.
@@ -78,19 +75,11 @@ the separately reviewed provider, GCS, and telemetry upstream destinations.
 - A cluster-specific private Kubernetes API CIDR. The rendered exception is
   only for the trusted broker; runner pods have neither token nor RBAC.
 - The approved database and egress-gateway CIDRs used by the renderer.
-- An existing regional KMS CryptoKey and a globally unique bucket name passed to
-  Terraform. Bucket region and key location must be compatible.
+- An artifact bucket and KMS key for `REMEDIATION_ARTIFACT_BUCKET` and
+  `REMEDIATION_ARTIFACT_KMS_KEY`. Nothing in this repository provisions them
+  now, and the service's artifact client is still Google Cloud Storage.
 
 ## Safety gates and current limits
-
-The optional Cloud Run Jobs sandbox has a separate release gate in
-`services/remediation-service/scripts/cloud_run_sandbox_release.py`, called by the remediation
-deployment workflow. It requires fresh live namespace/network evidence from both variant
-tasks at the exact pinned image and uses short-lived impersonation of the remediation runtime
-identity. The receipt is bound to the release commit, job generation, identities and buckets,
-then checked against live job/execution state immediately before service deployment. Local
-tests cannot supply this proof. See [the Cloud Run runbook](../../docs/runbooks/sandbox-cloud-run-job.md)
-for the required release identity, environment variables and operator bootstrap steps.
 
 - `SANDBOX_NETWORK_POLICY_ATTESTED` and `SANDBOX_NODE_LIMITS_ATTESTED` remain
   hard-coded `false`. Change either only after staging evidence proves each

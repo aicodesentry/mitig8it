@@ -36,13 +36,11 @@ All project Markdown documentation, except the root [README](../README.md), live
 - [Rollback](runbooks/rollback.md), how to undo a bad deploy and what a migration makes impossible
 - [Internal gRPC Authentication](runbooks/internal-grpc-auth.md), client-first rollout and service-boundary verification
 - [Runtime Database Role](runbooks/runtime-database-role.md), provisioning, credential separation, and RLS verification
-- [Cloud Run Jobs Sandbox](runbooks/sandbox-cloud-run-job.md)
 
 ## Deployment
 
 - [CI/CD Pipeline](deployment/ci-cd-pipeline.md)
-- [Cloud Run and Firebase](deployment/cloud-run-firebase.md)
-- [Staging Environment](deployment/staging.md)
+- [AWS](deployment/aws.md), targets, release flow, one-time setup, secrets, rollback
 - [P0 Rollout](deployment/p0-rollout.md)
 - [P1 Rollout](deployment/p1-rollout.md)
 

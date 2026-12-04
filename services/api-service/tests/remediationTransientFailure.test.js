@@ -2,7 +2,7 @@ const { isTransientRepairFailure } = require('../src/services/remediationWorkflo
 
 describe('transient repair failure classification', () => {
   test.each([
-    ['Cloud Run abort while an instance starts', { response: { status: 429 } }],
+    ['rate limited', { response: { status: 429 } }],
     ['service unavailable', { response: { status: 503 } }],
     ['bad gateway', { response: { status: 502 } }],
     ['internal error', { response: { status: 500 } }],

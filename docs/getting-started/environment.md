@@ -52,7 +52,7 @@ You still need real GitHub OAuth/App credentials for the full webhook and dashbo
 | `GITHUB_SERVICE_URL` | API | GitHub service base URL. Compose overrides this to `http://github-service:3002`. |
 | `LLM_PROVIDER` | Analysis service | Optional Tier 3 provider selector. Supported values: `openai`, `gemini`, `openai_compatible`. |
 | `LLM_MODEL` / `LLM_TRIAGE_MODEL` | Analysis service | Optional Tier 3 model name. Defaults to `gemini-2.5-flash-lite` for `gemini` and `gpt-4o-mini` otherwise. |
-| `LLM_API_KEY` | Analysis service | Generic Tier 3 LLM API key. Preferred for production Secret Manager wiring. |
+| `LLM_API_KEY` | Analysis service | Generic Tier 3 LLM API key. Preferred for production secret wiring. |
 | `LLM_BASE_URL` | Analysis service | Required only for `openai_compatible` providers. |
 | `GEMINI_API_KEY` / `OPENAI_API_KEY` | Analysis service; API profiler when explicitly enabled | Provider-specific fallback keys for local development. An API key alone never enables repository-source export. |
 | `REPO_PROFILER_LLM_ENABLED` | API | Enables optional model interpretation of the deterministic repository profile only when the source-export flag is also true. Defaults to `false`. |
@@ -65,7 +65,6 @@ You still need real GitHub OAuth/App credentials for the full webhook and dashbo
 | `EMAIL_SERVICE` | GitHub service | Optional SMTP provider, default `gmail`. |
 | `EMAIL_FROM_NAME` | GitHub service | Display name for outbound email. |
 | `WEBHOOK_URL` | GitHub service / local ops | Public URL for local webhook testing, usually an ngrok URL. |
-| `FIREBASE_HOSTING_URL` | API | Additional allowed frontend origin. |
 
 ## Compose Overrides
 
@@ -111,19 +110,20 @@ The authoritative list, with the values used by the single-instance development 
 
 ## Production
 
-Production values are injected by GitHub Actions and Cloud Run:
+Production runs on AWS. Values reach the containers in three ways:
 
-- GitHub Actions repository variables provide project IDs, region, frontend/API URLs, and service account metadata.
-- GitHub Actions secrets provide deployment credentials only: `FIREBASE_TOKEN` and,
-  when Workload Identity Federation is unavailable, `GCP_SA_KEY`.
-- GCP Secret Manager provides every runtime credential, including the separate
-  `codesentry-database-url` migration identity and `codesentry-database-runtime-url`
-  restricted runtime identity, `codesentry-internal-secret`,
-  `codesentry-webhook-secret`, JWT/encryption and GitHub App credentials,
-  `codesentry-gemini-api-key`, and the four repair secrets.
-- The remediation feature flags themselves are set on the API service out of band, not by any workflow.
+- `infrastructure/aws/host/docker-compose.yml` sets the non-secret values, such as
+  `NODE_ENV`, internal service addresses, `AUTO_MIGRATE=false` and
+  `REMEDIATION_ENABLED=false`. Values set there override the env files.
+- SSM Parameter Store holds every runtime credential under `/mitig8it/prod/<service>/`,
+  named after the variable it becomes. On each deploy `render-env.sh` writes them to
+  `/opt/mitig8it/env/<service>.env` on the host. `DATABASE_MIGRATION_URL` (the owner login)
+  is read only by `deploy.sh` for migrations; the API gets the restricted `DATABASE_URL`.
+- GitHub Actions repository variables hold the deploy role ARN, instance ID, bucket names,
+  CloudFront distribution ID and public host names. There are no deployment secrets in
+  GitHub: the workflow authenticates to AWS through OIDC.
 
-See [cloud-run-firebase.md](../deployment/cloud-run-firebase.md).
+See [aws.md](../deployment/aws.md).
 
 ## Troubleshooting
 

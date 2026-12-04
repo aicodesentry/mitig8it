@@ -22,7 +22,7 @@ An item moves off this page only with a merged pull request or a recorded live c
 
 | Item | What is left |
 | --- | --- |
-| Isolated verification | The Cloud Run Job driver and the `isolated_job` level exist. Whether Cloud Run permits the user namespace they depend on is decided by a smoke test that has not run. Until it does, every candidate is `development_unverified`. |
+| Isolated verification | Production runs on AWS, which has no isolated sandbox for repository checks, so the remediation service does not run in production. The GCP Cloud Run Job driver is being removed. An isolated driver for AWS is still to be built. |
 | No write access to code | The apply-commit path and the merge controller are removed and the greps are clean. The App's Contents permission still has to be set to read-only in the App settings, which is an owner action. |
 | Uninstall deletes data | 25 tables purged 24 hours after `installation.deleted`, integration-tested against Postgres under row-level security. Not signed off. |
 | Outcome record | Append-only recording of every publish, apply, dismissal, suppression, thread resolution, re-analysis and residual, each with a reason. Partly shipped. |
@@ -33,11 +33,11 @@ An item moves off this page only with a merged pull request or a recorded live c
 
 | Item | What is left |
 | --- | --- |
-| First review latency | Under 20 seconds to the first review. Min-instances and a start-up warm-up are in place behind a workflow input; the number has not been demonstrated. |
-| Metrics reach a dashboard | A Managed Prometheus sidecar and ten product metrics exist. Request, queue, analysis and remediation visibility in Grafana is not confirmed. |
-| One alert that matters | "Reviews failing" and "reviews stalled" rules exist in Grafana and Cloud Monitoring. The 15-minute page has not been validated. |
+| First review latency | Under 20 seconds to the first review. The API runs continuously on one EC2 host, so there is no cold start; the number has not been demonstrated. |
+| Metrics reach a dashboard | Ten product metrics are emitted. On AWS nothing scrapes them yet; logs go to CloudWatch. |
+| One alert that matters | "Reviews failing" and "reviews stalled" rules are written, but no alert is deployed on AWS. |
 | Structured logs with correlation | Delivery, run and job ids propagate over headers, gRPC metadata and the queue across all three services. Not signed off. |
-| Staging environment | Deploy workflows take an environment input and a staging branch workflow exists. The one-time owner steps in [docs/deployment/staging.md](docs/deployment/staging.md) remain. |
+| Staging environment | None. The GCP staging workflow was removed with the move to AWS, and there is no staging environment on AWS. |
 | Database backup and restore drill | Not started. A point-in-time restore has never been exercised or documented. |
 | Runbooks exercised | Not started. No runbook under `docs/runbooks/` has been run end to end by someone other than its author. |
 | Row-level security enforced | Not started. The runtime database role has `BYPASSRLS`, so the forced policies are defined and never enforced. A non-bypass role is needed before a second tenant. Recorded in [docs/architecture/known-debt.md](docs/architecture/known-debt.md). |

@@ -19,8 +19,6 @@ infrastructure
 docs
 scripts
 proto
-.firebase
 *.md
 !action/README.md
 docker-compose.yml
-firebase.json

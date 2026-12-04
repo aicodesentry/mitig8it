@@ -154,10 +154,10 @@ class RepairPolicy(StrictModel):
     )
     sandbox_image_digest: str | None = None
     allow_development_verification: bool = False
-    # The Cloud Run job sandbox level. Default true, unlike the development flag: its evidence
-    # comes from separate containers whose own probes measured the network as unreachable, so
-    # it is real verification rather than a development convenience. An operator who wants
-    # nothing below the Kubernetes/gVisor level sets this false.
+    # Accepted for wire compatibility only. It governed the `isolated_job` level, which was
+    # produced solely by the removed Cloud Run job driver; the verifier now refuses any evidence
+    # that claims that level, so this flag has no effect. The API control plane still sends it,
+    # and this model forbids unknown fields, so dropping it would reject every request.
     allow_isolated_job_verification: bool = True
     # The static assertion level: the rule that flagged the line is re-run over the original and
     # the patched file, nothing is executed, and the candidate is accepted only when all five
