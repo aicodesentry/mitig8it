@@ -19,8 +19,10 @@ only writes the report and must not be used as a shipping gate.
 The [exact quality criterion and path audit](../benchmarks/rule-quality/README.md)
 covers rule admission, runtime filtering, fix publication, and image release. It was
 written against the GCP workflows; production now deploys through
-`.github/workflows/deploy-aws.yml`, which runs the same quality evidence gate before
-building images. This check covers analysis and remediation
+`.github/workflows/deploy-aws.yml`, which runs this gate in compatibility mode before
+building images: the rule-quality gate must pass, but legacy rules without independent
+evidence may ship. The strict result is printed on every deploy and every CI run, and is
+**not ready** today. Switch the deploy back to strict once rules carry evidence. This check covers analysis and remediation
 quality; the operational, trust, and distribution items below remain separate work.
 
 ## Live rollout blockers

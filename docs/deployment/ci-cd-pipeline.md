@@ -55,7 +55,7 @@ CI does not push images or deploy anything. It only proves the code is safe and 
 
 An operator dispatches `Deploy AWS` from `main`, optionally with a commit SHA. The workflow
 resolves the SHA and stops unless CI succeeded for it. It then enforces the packaged
-quality-readiness evidence, builds the four backend images, and pushes them to ECR tagged
+quality-readiness evidence in compatibility mode, builds the four backend images, and pushes them to ECR tagged
 with the full SHA. SSM Run Command runs `deploy.sh <sha>` on the EC2 host, which runs the
 migrations and runtime-role checks, starts the compose stack, and waits for every container
 to be healthy. The frontend is built, uploaded to S3 and served through CloudFront only after
