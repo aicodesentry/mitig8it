@@ -7,7 +7,7 @@ locals {
   cache_policy_caching_disabled                = "4135ea2d-6df8-44a3-9df3-4b5a84be39ad"
   origin_request_policy_all_viewer_except_host = "b689b0a8-53d0-40ab-baf2-68738e2966ac"
 
-  api_origin_domain = "${aws_eip.host.public_ip}.sslip.io"
+  api_origin_domain = coalesce(var.api_domain, "${aws_eip.host.public_ip}.sslip.io")
 
   # Same-origin API routes, mirroring the Firebase Hosting rewrites.
   api_path_patterns = ["/auth/*", "/auth", "/api/*", "/api", "/health"]
@@ -38,7 +38,7 @@ resource "aws_cloudfront_distribution" "frontend" {
   default_root_object = "index.html"
   price_class         = "PriceClass_100"
   http_version        = "http2and3"
-  aliases             = var.frontend_aliases
+  aliases             = local.frontend_aliases
 
   origin {
     origin_id                = "s3-frontend"
@@ -116,15 +116,15 @@ resource "aws_cloudfront_distribution" "frontend" {
   }
 
   viewer_certificate {
-    cloudfront_default_certificate = var.frontend_acm_cert_arn == null
-    acm_certificate_arn            = var.frontend_acm_cert_arn
-    ssl_support_method             = var.frontend_acm_cert_arn == null ? null : "sni-only"
-    minimum_protocol_version       = var.frontend_acm_cert_arn == null ? "TLSv1" : "TLSv1.2_2021"
+    cloudfront_default_certificate = local.frontend_cert_arn == null
+    acm_certificate_arn            = local.frontend_cert_arn
+    ssl_support_method             = local.frontend_cert_arn == null ? null : "sni-only"
+    minimum_protocol_version       = local.frontend_cert_arn == null ? "TLSv1" : "TLSv1.2_2021"
   }
 
   lifecycle {
     precondition {
-      condition     = length(var.frontend_aliases) == 0 || var.frontend_acm_cert_arn != null
+      condition     = length(local.frontend_aliases) == 0 || local.frontend_cert_arn != null
       error_message = "frontend_aliases needs frontend_acm_cert_arn (a us-east-1 ACM certificate)."
     }
   }

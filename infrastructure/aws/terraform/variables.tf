@@ -80,3 +80,21 @@ variable "log_retention_days" {
   type        = number
   default     = 7
 }
+
+variable "frontend_domain" {
+  description = "Custom frontend host name, for example www.mitig8it.com. Creates a us-east-1 ACM certificate validated by a DNS record added by hand."
+  type        = string
+  default     = null
+}
+
+variable "frontend_domain_ready" {
+  description = "Set true once the certificate validation record exists in DNS; then the domain is attached to CloudFront."
+  type        = bool
+  default     = false
+}
+
+variable "api_domain" {
+  description = "Host name CloudFront uses to reach the API on EC2 (must resolve to the Elastic IP and match Caddy's API_HOST). Null uses <eip>.sslip.io."
+  type        = string
+  default     = null
+}

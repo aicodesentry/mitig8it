@@ -2,7 +2,7 @@
 # Run by deploy.sh from /opt/mitig8it. Only Caddy publishes ports.
 #
 # Interpolated from --env-file host.env and release.env:
-#   ECR_REGISTRY, IMAGE_TAG, API_HOST, FRONTEND_URL
+#   ECR_REGISTRY, IMAGE_TAG, API_HOST, API_HOST_ALT, APEX_HOST, FRONTEND_URL
 # Secrets come from env/<svc>.env, written by render-env.sh from SSM.
 #
 # Internal calls are plaintext gRPC on the private compose network. The API only
@@ -185,6 +185,9 @@ services:
       - ./env/caddy.env
     environment:
       API_HOST: ${API_HOST:?API_HOST is required}
+      API_HOST_ALT: ${API_HOST_ALT:?API_HOST_ALT is required}
+      APEX_HOST: ${APEX_HOST:?APEX_HOST is required}
+      FRONTEND_URL: ${FRONTEND_URL:?FRONTEND_URL is required}
     ports:
       - "80:80"
       - "443:443"

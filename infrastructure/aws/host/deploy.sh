@@ -49,6 +49,13 @@ if [ -n "${DEPLOY_API_HOST:-}" ]; then
   [[ "$DEPLOY_API_HOST" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "invalid DEPLOY_API_HOST" >&2; exit 2; }
   set_host_env API_HOST "$DEPLOY_API_HOST"
 fi
+for pair in "API_HOST_ALT:${DEPLOY_API_HOST_ALT:-}" "APEX_HOST:${DEPLOY_APEX_HOST:-}"; do
+  name="${pair%%:*}"; value="${pair#*:}"
+  if [ -n "$value" ]; then
+    [[ "$value" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "invalid $name" >&2; exit 2; }
+    set_host_env "$name" "$value"
+  fi
+done
 if [ -n "${DEPLOY_FRONTEND_URL:-}" ]; then
   DEPLOY_FRONTEND_URL="${DEPLOY_FRONTEND_URL%/}"
   [[ "$DEPLOY_FRONTEND_URL" =~ ^https://[A-Za-z0-9.-]+$ ]] || { echo "invalid DEPLOY_FRONTEND_URL" >&2; exit 2; }

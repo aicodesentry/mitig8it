@@ -52,3 +52,14 @@ output "frontend_url" {
   description = "Public URL of the frontend (CloudFront default domain)."
   value       = "https://${aws_cloudfront_distribution.frontend.domain_name}"
 }
+
+output "frontend_cert_validation_record" {
+  description = "Add this CNAME at the DNS host to validate the frontend certificate."
+  value = var.frontend_domain == null ? null : [
+    for o in aws_acm_certificate.frontend[0].domain_validation_options : {
+      name  = o.resource_record_name
+      type  = o.resource_record_type
+      value = o.resource_record_value
+    }
+  ]
+}
