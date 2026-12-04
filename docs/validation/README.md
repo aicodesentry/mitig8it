@@ -1,13 +1,17 @@
 # Validation
 
-Every number Mitig8it publishes about itself is measured here and written down with the run that
-produced it. Nothing in this directory is an estimate.
+This directory is the record of every number mitig8it publishes about itself. Each document is a
+dated run: what was measured, on which code, with which command, and what the result does and
+does not mean. It is for anyone checking a claim about detection precision, recall or repair
+reach. The numbers and dates are kept as measured; later changes get a new document rather than an
+edit. Nothing in this directory is an estimate.
 
 | Document | What it measures |
 | --- | --- |
 | [vulnerable-corpus-2026-09.md](vulnerable-corpus-2026-09.md) | Precision and recall on 171 labelled vulnerabilities in 23 repositories, per rule, per class and per language, plus how far the repair families reach on real vulnerable code. |
 | [real-repo-replay-2026-09.md](real-repo-replay-2026-09.md) | What the pipeline says on 165 merged pull requests from 11 public repositories that have no known vulnerability in them. |
 | [tier2-coverage-2026-09.md](tier2-coverage-2026-09.md) | The widening of the AST rule set, what it found on that same clean corpus, and which rules are allowed to post as a result. |
+| [secrets-in-the-diff-2026-09.md](secrets-in-the-diff-2026-09.md) | The secrets detector that replaced the single credential regex: key formats with structural checks and an entropy signal, on three corpora, with every finding of both signals read by hand. |
 | [workflow-tampering-2026-09.md](workflow-tampering-2026-09.md) | The nine GitHub Actions workflow rules over 240 workflow files from 27 repositories, per rule, with the two that are quarantined and what was read to quarantine them. |
 | [workflow-supply-chain-2026-10.md](workflow-supply-chain-2026-10.md) | Four more workflow rules over the same corpus refetched (242 files), the six findings read, the one quarantined, the two repairs and their static assertion, and three quarantined lockfile signals that are not measured yet. |
 | [action-trial-2026-09.md](action-trial-2026-09.md) | The GitHub Action installed on private copies of ten real repositories and read as their maintainer would read it. |
@@ -23,7 +27,8 @@ Two more documents belong to the same record without being measurements:
 [../legal/third-party-rules.md](../legal/third-party-rules.md) is why every rule in the tree is
 written in this repository, and
 [../../benchmarks/remediation/README.md](../../benchmarks/remediation/README.md) is what the
-evaluation corpus contains and what a pass rate from it does and does not mean.
+evaluation corpus contains and what a pass rate from it does and does not mean. The index of every
+benchmark directory is [../../benchmarks/README.md](../../benchmarks/README.md).
 
 ## Reproducing the benchmarks
 
@@ -32,8 +37,8 @@ make deps
 make bench
 ```
 
-`make bench` runs the tier 1 precision gate, the tier 2 precision gate, and the remediation corpus
-under the reference and engine-local adapters, then prints one table. Prerequisites are in
+`make bench` runs the rule quality gate, the tier 1 precision gate, the tier 2 precision gate, and
+the remediation corpus under the reference and engine-local adapters, then prints one table. Prerequisites are in
 [CONTRIBUTING.md](../../CONTRIBUTING.md).
 
 The larger measurements in the documents above are not part of `make bench`, because they download

@@ -1,11 +1,16 @@
 # Deployment on AWS
 
+This is the operator's guide to the production deployment: what runs where, how a release is
+deployed, the one-time setup, secrets, rollback and cost. Infrastructure code is in
+`infrastructure/aws/`; the Terraform details are in
+[infrastructure/aws/terraform/README.md](../../infrastructure/aws/terraform/README.md).
+
 Production runs in AWS account `219244752688`, region `us-east-2`. The backend is one EC2
 host running docker compose. The frontend is a static build in S3 behind CloudFront. Postgres
-is Neon, outside AWS. There is one environment; there is no staging.
+is Neon, outside AWS. There is one environment and no staging.
 
-The infrastructure is in `infrastructure/aws/`: Terraform in `terraform/`, the files that run
-on the host in `host/`, and the secret scripts at the top level.
+`infrastructure/aws/` holds the Terraform (`terraform/`), the files that run on the host
+(`host/`) and the secret script (`set-secrets.sh`).
 
 ## Targets
 
@@ -56,7 +61,7 @@ commit, and empty means the commit `main` points at.
    commit on `main` succeeded.
 2. `build-images` checks the quality evidence gate in compatibility mode (the rule-quality
    gate must pass; legacy rules without independent evidence may ship), prints the strict
-   result without enforcing it, builds the four images for
+   result without enforcing it, builds the three images for
    `linux/amd64`, and pushes them to ECR tagged with the full SHA.
 3. `deploy-backend` uploads `infrastructure/aws/host/` to the deploy bucket, then uses SSM
    Run Command to run `/opt/mitig8it/deploy.sh <sha>` on the instance. `deploy.sh`:
@@ -156,6 +161,12 @@ stored once per service and must match. `set-secrets.sh` writes both copies.
 To rotate one secret, run `bash infrastructure/aws/set-secrets.sh --only <NAME>`, for example
 `--only GITHUB_WEBHOOK_SECRET`. It works with any parameter name. Then redeploy so the env
 files are rewritten. A new webhook secret must also go into the GitHub App settings.
+
+## Logs and monitoring
+
+Container logs go to the CloudWatch log group `/mitig8it/prod`, one stream per container. The
+API exposes `/metrics`, but nothing scrapes it in production, and no alerts are deployed. See the
+[observability runbook](../runbooks/observability.md).
 
 ## Rollback
 

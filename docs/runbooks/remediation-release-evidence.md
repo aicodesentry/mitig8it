@@ -1,9 +1,12 @@
-# External remediation release review
+# Remediation release evidence
 
-The standalone verifier is `python -m benchmarks.remediation.release_evidence`.
-It authenticates external review evidence, **not production readiness**. It is not
-yet connected to the release evaluator, packaged `quality-release.json` artifacts,
-or deployment admission. Those gates stay closed; do not hand-edit a release flag.
+This runbook describes how independent reviewers sign off a remediation release and how
+the signed receipt is checked. It is for the project owner and the reviewers. The verifier
+is `python -m benchmarks.remediation.release_evidence`. It authenticates external review
+evidence, **not production readiness**, and it is not connected to the release evaluator,
+to `services/api-service/src/quality-release.json`, or to deployment. That file says
+`remediation_release_verified: false`, which keeps remediation publishing closed in the API.
+Do not hand-edit it.
 
 ## Owner/reviewer inputs
 
@@ -26,8 +29,8 @@ or deployment admission. Those gates stay closed; do not hand-edit a release fla
    configuration (including prompts, budgets, tools and policy), and the exact
    `registry/image@sha256:...` production sandbox image. Record secrets only by
    managed version identifier when needed, never by value. The current protocol
-   requires `independent_sandbox`; `isolated_job`, development subprocess and static
-   assertion results do not authenticate a production release.
+   requires `independent_sandbox`; `development_unverified` and `static_assertion`
+   results do not authenticate a production release.
 4. Sign the complete receipt payload out of band with approved reviewer keys.
    The deployment job needs only public keys and signed evidence, **no signing
    secret**. Verify possession/ownership and independence of reviewers separately;
@@ -98,13 +101,12 @@ artifacts, deploy, or open any runtime publication gate.
 - Generate packaged release admission artifacts only from that full verified
   decision; bind them to this source/model/config/sandbox identity and revalidate
   on every deployment. Reject manually edited booleans and stale receipts.
-- Require production Environment approvals and protected release branches. The
-  read-only GitHub audit on 2026-10-23 found `production` with no protection rules
-  or branch policy and no environment-scoped variables/secrets; `staging` was
-  absent. Approval settings are owner actions, not receipt signatures.
-- Provision sandbox resources, dedicated identities/IAM, separate runtime DB
-  credentials, and SSM Parameter Store application-auth secrets using their existing
-  runbooks. None is a substitute for cryptographic review or quality evidence.
+- Require GitHub Environment approvals and protected release branches for deploys.
+  A read-only audit on 2026-10-23 found the `production` Environment with no protection
+  rules or branch policy. Approval settings are owner actions, not receipt signatures.
+- Provision an isolated sandbox (see `infrastructure/remediation/README.md`), its
+  identities, separate runtime database credentials, and the SSM Parameter Store
+  secrets. None of these substitutes for cryptographic review or quality evidence.
 
 No production keys, signatures, evidence approvals, or cloud changes are supplied
 by this implementation. Tests generate private keys only in memory.

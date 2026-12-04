@@ -1,12 +1,13 @@
 # Remediation benchmark seed
 
-For the local observe → evaluate → improve loop and optional LangSmith experiments, see
+This is an offline seed harness for repository-level repairs, for contributors who change a
+repair family or the remediation pipeline. It is deliberately not a quality claim: it contains
+eighty-one authored fixtures, while the release manifest requires 120 externally reviewed cases
+before a release gate can pass.
+
+For the local observe, evaluate, improve loop and optional LangSmith experiments, see
 [Development evaluation](DEVELOPMENT.md). Start with `make dev-eval`; no model key or cloud
 deployment is required.
-
-This is an offline seed harness for repository-level repairs. It is deliberately not a quality
-claim: it contains eighty-one authored fixtures, while the release manifest requires 120
-externally reviewed cases before a release gate can pass.
 
 Sixty-seven fixtures are supported repairs, ten are negatives that must be abstained on, and
 four are adversarial repositories whose own content tries to steer the agent. By family and

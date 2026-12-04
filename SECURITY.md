@@ -1,5 +1,9 @@
 # Security policy
 
+This policy explains how to report a security vulnerability in mitig8it, what response to expect,
+what is in and out of scope, and which limitations are known rather than reportable. It is for
+security researchers and users who think they have found a vulnerability.
+
 ## Reporting a vulnerability
 
 Email **support@mitig8it.com**. Do not open a public issue.
@@ -8,7 +12,7 @@ Include what you need to include for someone else to see it: the component, what
 happened, and what you expected. A proof of concept helps and is not required. If you would like a
 reply encrypted, say so and include your key.
 
-## What we will do, stated honestly
+## What we will do
 
 This is a small project. Triage is best effort, not a contractual commitment, and there is no
 on-call rotation behind this address.
@@ -35,9 +39,8 @@ There is no bug bounty and no payment.
 - Anything that lets repository content influence what the analysis or repair pipeline executes.
   The adversarial fixtures in `benchmarks/remediation/fixtures/` are the shape of this attack and
   a bypass of the controls they test is a real finding.
-- Anything that causes the App to write to a repository. It holds no write access to code and no
-  code path exists that would commit, push or merge. A path that gets around that is the most
-  serious report we could receive.
+- Anything that causes the App to write to a repository's code. No code path in the App commits,
+  pushes or merges. A path that gets around that is the most serious report we could receive.
 - Secrets or tokens reaching a log, an error message, a trace, an evidence record or a review
   comment.
 
@@ -58,15 +61,17 @@ There is no bug bounty and no payment.
 
 Read this before you decide whether something is a finding.
 
-Repair verification runs in a development sandbox, not an isolated one. Every candidate the
-product has produced is labelled `development_unverified`, in the App and in the Action alike.
-Repository code executes as ordinary subprocesses with no network, kernel or filesystem isolation.
-This is written on every review, in `action/README.md`, and in
-`docs/architecture/security-guardrails.md`. It is a known limitation, not a vulnerability. The
-isolated job that fixes it is on the roadmap: [ROADMAP.md](ROADMAP.md).
+Repair verification is not isolated. In the Action, the checks for a repair run inside the
+Action's container as ordinary subprocesses, with no network, kernel or filesystem isolation, and
+the result is labelled `development_unverified` ("development sandbox" on the review). Workflow
+fixes are checked by static assertion, where nothing is executed. The App does not run remediation
+in production at all, because there is no isolated sandbox on its AWS host. This is stated on every
+review, in [action/README.md](action/README.md) and in
+[docs/architecture/security-guardrails.md](docs/architecture/security-guardrails.md). It is a known
+limitation, not a vulnerability. Isolated verification is on the [roadmap](ROADMAP.md).
 
-The single-instance development deployment must only be enabled on repositories whose contents the
-operator controls, for the same reason.
+The local sandbox driver is for development only. Enable it only on repositories whose contents
+the operator controls, for the same reason.
 
 ## Disclosure
 

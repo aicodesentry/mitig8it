@@ -14,7 +14,7 @@ Current finding status is separate from immutable historical snapshots. Automati
 
 The playground now has authenticated API health, analysis and history endpoints, using the existing internal scanner transports. Results are private to the user; five successful analyses per UTC day are allowed, with atomic reservations and failed-request quota recovery. Raw source is not persisted, though finding snippets are part of result JSON. Account-scoped report caching and logout invalidation prevent metadata crossing accounts. Numeric totals coerce database string counts. Default API discovery includes `src/__tests__`.
 
-## Migration and rollout instructions — not executed outside disposable databases
+## Migration and rollout instructions, not executed outside disposable databases
 
 1. Take the normal database backup and pause old API/webhook/worker writers before migration. Do not run mixed old/new revisions: old code can recreate unverified grants or mutate current evidence using obsolete lifecycle assumptions.
 2. Run the repository migration command from `services/api-service`: `npm run db:migrate`, followed by `npm run db:verify`. The migration runner applies new files once.

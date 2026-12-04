@@ -1,5 +1,7 @@
 # Sandbox broker protocol v1
 
+This contract defines how the repair service asks the sandbox broker to run verification checks and what the broker must return. It is for contributors changing the repair client (`src/sandbox/broker.py`), the broker (`src/sandbox/broker_app.py`), or a sandbox driver. Only the local subprocess driver has ever run; no Kubernetes sandbox is deployed.
+
 The repair service sends `POST /v1/verifications` over HTTPS with bearer authentication and `Idempotency-Key: <request_digest>`. The request contains:
 
 - a unique 256-bit `request_nonce`, canonical `request_digest`, and deterministic `execution_id`;
@@ -17,7 +19,7 @@ The response is HMAC-SHA256 attested over canonical JSON and includes the reques
 
 `SANDBOX_DRIVER=local` selects a development-only subprocess driver. Its evidence declares `verification_level: development_unverified`, `runtime_class: local-subprocess`, `network: unrestricted`, and `read_only_root: false`, and it satisfies no production isolation gate.
 
-`SANDBOX_DRIVER=kubernetes` (the default) and `SANDBOX_DRIVER=local` are the only drivers. The Cloud Run job driver (`SANDBOX_DRIVER=cloud_run_job`) and its `isolated_job` verification level were removed when production left Google Cloud; that value is now refused as an unknown driver, and evidence that claims `isolated_job` is rejected as an unrecognized level.
+`SANDBOX_DRIVER=kubernetes` (the default) and `SANDBOX_DRIVER=local` are the only drivers. Any other value, including the removed `cloud_run_job`, is refused as an unknown driver, and evidence that claims the removed `isolated_job` level is rejected as an unrecognized level.
 
 Inline Kubernetes Secret transfer is intentionally capped at 700 KB; larger snapshots return `unsupported` until the production one-use object-capability transport is provisioned. The driver also refuses execution unless the runner image digest is allowlisted and `SANDBOX_NETWORK_POLICY_ATTESTED=true` has been set after deployment isolation tests. This flag records an external gate; it does not itself create or prove a NetworkPolicy.
 

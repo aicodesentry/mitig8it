@@ -1,7 +1,9 @@
 # Prove before post
 
-A design note on why Mitig8it will not show you a fix it has not tested, what that test does, what
-it does not establish, and what the measurements say it has cost.
+This design note explains why mitig8it does not show a fix it has not tested, what that test does,
+what it does not establish, and what the measurements say it has cost. It is for users deciding how
+much to trust a suggested fix and for contributors working on the repair engine. The service
+reference is [services/remediation-service/README.md](../../services/remediation-service/README.md).
 
 ## The problem with a suggested fix
 
@@ -32,9 +34,12 @@ For a finding the engine can repair, it does four things in order.
    the work, and it is the one that is easy to leave out. A test that passes before the fix proves
    nothing about the fix. If the test does not fail here, the engine stops and reports nothing.
 3. **Apply the repair and run the test again, requiring it to pass.**
-4. **Run a second, separate check on both trees, requiring it to pass on both.** The regression
-   test says the vulnerability is closed. This one says the code still does what it did: the repair
-   did not close the hole by breaking the feature.
+4. **Run the other checks.** Every changed file must still parse (`node --check` or
+   `py_compile`). Where the regression test can also check the legitimate case, it does: a path
+   repair must still read a legitimate file name, an `eval` repair must still parse a real
+   document, a password repair must still accept the right password. Where the repository's own
+   test suite is enabled and runnable without network, it runs on both trees and must give the same
+   result.
 
 Only a candidate that clears all four is posted, as a GitHub suggestion block under the finding it
 repairs, with a line saying what was verified. Anything else is either reported as a finding with
@@ -53,13 +58,12 @@ Read the verified line literally, because it is written literally.
 
 **It is not an isolated sandbox.** The test runs as ordinary subprocesses, in the repair container
 or in your runner, with no network, kernel or filesystem isolation. Every candidate the product
-has produced, in the App and in the Action alike, is labelled `development_unverified`. The
-comment says "development sandbox" rather than "isolated sandbox" for that reason. There is no
-isolated driver for the AWS deployment, so the App does not run repairs in production at all; the
-Cloud Run Job driver that targeted the deleted GCP project is being removed.
+has produced by execution, in the App and in the Action alike, is labelled `development_unverified`.
+The comment says "development sandbox" rather than "isolated sandbox" for that reason. There is no
+isolated sandbox on the AWS deployment, so the App does not run repairs in production at all.
 
-**It is not a proof of correctness.** It is two test results. The repair closes the specific defect
-the finding named, and the behaviour check still passes. It does not establish that the repair is
+**It is not a proof of correctness.** It is a few test results. The repair closes the specific defect
+the finding named, and the checks above still pass. It does not establish that the repair is
 idiomatic, that it is the change your codebase would have made, or that the file has no other
 vulnerability in it. It says nothing about a second SQL injection three lines down that no rule
 matched.
@@ -91,7 +95,7 @@ The distinction matters more than the name does, so it is worth saying plainly.
 | | An executed proof | A static assertion |
 | --- | --- | --- |
 | What ran | A regression test, on the original tree and on the patched tree | Nothing |
-| What it establishes | The vulnerability was reachable before the change and is not after it, and a second check says the code still does what it did | The rule that fired no longer fires, no other rule started firing, and nothing else in the file changed |
+| What it establishes | The vulnerability was reachable before the change and is not after it, and the changed file still parses | The rule that fired no longer fires, no other rule started firing, and nothing else in the file changed |
 | What it cannot see | Whether the repair is idiomatic, whether the file has another defect no rule matched | Whether the vulnerability was ever real, whether the patched module still runs, whether the feature still works |
 | Level | `development_unverified` or better | `static_assertion`, which is weaker than all of them |
 
@@ -182,21 +186,15 @@ more length.
 
 In the order that would change the most.
 
-**Run the proof in an isolated job.** This is the one that changes what the verified line is
+**Run the proof in an isolated sandbox.** This is the one that changes what the verified line is
 allowed to say. Until it lands, the strongest claim available is that a test ran, not that it ran
 somewhere untrusted code cannot escape.
 
-**Reach the shapes that are refused for a fixable reason.** Of the current refusals,
-`path_module_not_required` (65 findings) is files that build a path with string concatenation
-rather than `path.join`, which the template needs by name. `function_parameters_not_plain_names`
-(23 on the proof side, 22 on the template side) is destructured or defaulted parameters a generated
-call cannot line up with. Neither is a reason to refuse in principle; both are the generator not
-being general enough yet.
-
-**Give the snapshot its dependency tree.** A module written with `import`/`export` gets the real
-`express` or `pg` rather than the built-in fakes, which are injected through the CommonJS loader,
-so its proof fails rather than passing. That is a ceiling rather than a defect, and it is recorded
-in `services/remediation-service/contracts/test-harness-v1.md`.
+**Reach the shapes that are refused for a fixable reason.** Path containment now reaches string
+concatenation and template literals as well as `path.join`, and generated calls now line up with
+defaulted, rest, and simple destructured parameters. `function_parameters_not_plain_names` still
+refuses nested destructuring, array patterns, and defaults inside a destructuring. These are the
+generator not being general enough yet, not reasons to refuse in principle.
 
 **Grow the corpus and have it reviewed by someone else.** The release manifest asks for 120
 externally reviewed cases, 20 supported per family, 30 negatives and 30 adversarial. No family
@@ -212,5 +210,5 @@ we do not have.
 
 Related reading: [../architecture/security-guardrails.md](../architecture/security-guardrails.md)
 for what the sandbox does and does not enforce,
-[../architecture/limitations.md](../architecture/limitations.md) for the V1 limits, and
+[../architecture/overview.md](../architecture/overview.md#limitations) for the current limits, and
 [../../ROADMAP.md](../../ROADMAP.md) for what is open.

@@ -1,6 +1,6 @@
 # Application recommendation dataset sources
 
-`application_cases.json` contains 24 authored benchmark cases for Mitig8it PR triage. The existing six-case recommendation file remains the independent smoke baseline.
+`application_cases.json` contains 24 authored benchmark cases for mitig8it PR triage. The existing six-case recommendation file remains the independent smoke baseline.
 
 The new suite uses eight scenario lineages. Each lineage contains one supported vulnerability, one explicit safe control, and one case that is genuinely undecidable because the security-relevant helper or artifact is absent. All three members of a lineage stay in the same split to prevent near-copy leakage.
 

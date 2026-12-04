@@ -1,15 +1,10 @@
 # Rollback runbook
 
-A deploy went out and it is worse than what it replaced. This is what to do about it.
+This runbook covers what to do when a production deploy of mitig8it is worse than what it replaced: how to tell, how to roll back the backend, the frontend and the published GitHub Action, and what to do when a migration already ran. It is for whoever operates the AWS deployment.
 
-Nothing in this runbook has been exercised against the deployed services. Every command here is
-read from the workflow, the Terraform or the code that it undoes, and the places where the
-repository cannot answer the question are written down as open questions at the end rather than
-filled in with a plausible-looking command.
-[docs/production-readiness.md](../production-readiness.md) carries "Runbooks exercised" as an open
-item for exactly this reason.
+The procedures have not yet been run end to end against production. Every command is taken from `.github/workflows/deploy-aws.yml`, `infrastructure/aws/host/deploy.sh`, the Terraform in `infrastructure/aws/terraform/` or the code it undoes. Questions the repository cannot answer are listed under [Open questions](#open-questions).
 
-Two things are worth knowing before anything else, because they shape every procedure below.
+Two facts shape every procedure below.
 
 **Nothing is staged.** Production is one EC2 host running docker compose (see
 [the AWS deployment doc](../deployment/aws.md)). `infrastructure/aws/host/deploy.sh` pulls the new
@@ -30,17 +25,15 @@ reason.
 Nobody. No alerting is deployed on AWS. `infrastructure/aws/terraform/` creates no CloudWatch alarm,
 no metric filter and no SNS topic. Nothing scrapes `/metrics`.
 
-`.github/CODEOWNERS` makes `@nebullii` the reviewer of everything, and of `/.github/workflows/` and
-`/infrastructure/` specifically. Treat that as the answer to "whose decision is this" and see the
-open questions for what is still missing.
+`.github/CODEOWNERS` names the repository owner as reviewer of everything, including
+`/.github/workflows/` and `/infrastructure/`. Treat that as the answer to "whose decision is this".
 
 ## 1. Do I know I need to roll back?
 
 ### What no alert watches
 
 Everything. With no alerting deployed, a bad release is found by one of the signals below or by
-somebody using the product. Being explicit about this, because waiting for a page that cannot arrive
-is the worst way to spend an incident.
+somebody using the product. Do not wait for a page: none will arrive.
 
 **Nothing exercises the published action image after a release** either.
 `.github/workflows/mitig8it-self-review.yml` runs `uses: ./action`, which builds from source, so the
@@ -79,7 +72,7 @@ of [docs/releasing.md](../releasing.md#4-afterwards-by-hand).
 
 ## 2. Which deploy was it?
 
-Every release deploys all four backend images and the frontend from one commit, so the question is
+Every release deploys all three backend images and the frontend from one commit, so the question is
 which commit, not which component. Each image is tagged with the full 40-character commit SHA, in
 `219244752688.dkr.ecr.us-east-2.amazonaws.com/mitig8it/<service>`. `release.env` on the host names
 the tag that is running. The `Deploy AWS` run history in GitHub Actions lists the commit each run
@@ -161,9 +154,6 @@ migrations`) from the release image, after the images are pulled and before `doc
 
 There is no down migration, no `.down.sql`, no `revert` command and no rollback path in the runner.
 `npm run db:migrate` applies, `npm run db:verify` reports pending, and that is the whole interface.
-The handoff note in
-[docs/history/HARDENING-HANDOFF.md](../history/HARDENING-HANDOFF.md) says the same thing in one
-line: "Schema deletion/downgrade is not supplied."
 
 Two properties of the runner matter during an incident:
 
@@ -174,9 +164,6 @@ Two properties of the runner matter during an incident:
 - **Never edit or delete an applied migration file.** The checksum is compared on every run and a
   changed file fails the next deploy with `Migration checksum mismatch for <file>`. A correction is
   always a new file with the next number.
-
-`services/api-service/migrations/` is currently owned by an outside contributor's issue and was
-read, not modified, for this runbook.
 
 ### Did the bad deploy include a migration?
 
@@ -253,12 +240,8 @@ gets a number, a review and a test. Do not reach for it to "undo" a dropped colu
 data is gone and recreating it empty is a different failure.
 
 **D. Point-in-time restore of the database, as a last resort.** The database is Neon Postgres.
-The only mention of a restore anywhere in this repository is one line of
-[docs/deployment/p0-rollout.md](../deployment/p0-rollout.md), "Take a full Neon/Postgres backup or
-point-in-time restore bookmark before any mutation", and
-[docs/production-readiness.md](../production-readiness.md) carries "Database backup and restore
-drill: restore to a point in time exercised once and documented" as **open**, with no evidence. So:
-no procedure has been written and no restore has ever been performed here.
+No restore procedure is written and no restore has been performed; the backup and restore drill is
+open in [docs/production-readiness.md](../production-readiness.md).
 
 What is certain without a drill is the cost. A restore to before the migration discards every row
 written since that point, and this database is the only copy of the findings, the analysis run
@@ -267,9 +250,8 @@ reconcile against. Treat a restore as a decision about losing data, taken by the
 as a rollback step. Consider it only when the migration corrupted data and options A to C cannot
 get to a correct state.
 
-Note also that no deploy takes a backup. The migration step runs straight against production; the
-readiness review from 2026-08-14 flagged "no backup, no `--no-traffic` canary, and no rollback
-step". The AWS deploy has no canary either.
+No deploy takes a backup, and there is no canary. The migration step runs straight against
+production.
 
 ### The special case: the deploy failed at the migration step
 
@@ -353,7 +335,7 @@ expect to be updated. The open questions below say what is missing.
 | --- | --- | --- |
 | The revert itself, and which commit was rolled back | The revert pull request body | It is the only record a future reader of `git log` will find |
 | Anything user-visible that shipped and was withdrawn | `CHANGELOG.md`, under `## [Unreleased]` | Users read it, and a withdrawn change is a change |
-| A number you measured during the incident, latency, failure ratio, queue depth | [observability.md](observability.md), in "What to measure after the next deploy" | That section exists because none of those numbers has been measured against the deployed service. An incident is a measurement |
+| A number you measured during the incident (latency, failure ratio, queue depth) | [observability.md](observability.md#what-to-measure-once-metrics-are-collected) | None of those numbers has been measured against the deployed service. An incident is a measurement |
 | An alert that would have caught it | [docs/production-readiness.md](../production-readiness.md) | No alerting is deployed on AWS, so each incident is evidence for which alert to build first |
 | The fact that this runbook was used, and what was wrong with it | [docs/production-readiness.md](../production-readiness.md), the "Runbooks exercised" row | It is open specifically because nothing here has been exercised |
 | A migration that could not be rolled back and what was done instead | A note in the new forward migration's own SQL comment, and the revert pull request | The next person to read that file needs to know why it exists |
@@ -363,9 +345,6 @@ whatever measured it, and where something is untested, say untested.
 [CONTRIBUTING.md](../../CONTRIBUTING.md) has both rules.
 
 ## Open questions
-
-Written down rather than guessed, because a runbook with an invented command in it is worse than a
-runbook with a gap.
 
 1. **Who should receive a page, and through what?** No alerting is deployed on AWS. Choosing a
    CloudWatch alarm, an SNS topic and a person to send it to is still open.

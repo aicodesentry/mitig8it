@@ -1,6 +1,10 @@
 # Repair HTTP contract v1
 
-`POST /v1/repair` is the canonical authenticated durable intake operation. `POST /v1/repair-stages` is a compatibility alias with the identical request and response. It returns HTTP 202 with `{schema_version, execution_id, state}` after the request artifact and execution row are durable. `GET /v1/repair/{execution_id}` returns `running` or the terminal `ready | unsupported | inconclusive` result. Send `Authorization: Bearer <REMEDIATION_SERVICE_INTERNAL_SECRET>`; `x-internal-secret` is accepted only as a migration fallback.
+This contract defines the HTTP interface between the API control plane and the repair service: the request and its security bindings, the shape a proposed patch and its regression tests must take, how candidates are verified and at which level, and what the response and its evidence carry. It is for contributors changing either side of that interface. The service's overview is in [../README.md](../README.md).
+
+## Intake
+
+`POST /v1/repair` is the canonical authenticated durable intake operation. `POST /v1/repair-stages` is a compatibility alias with the identical request and response. It returns HTTP 202 with `{schema_version, execution_id, state}` after the request artifact and execution row are durable. `GET /v1/repair/{execution_id}` returns `running` or the terminal `ready | unsupported | inconclusive` result. Send `Authorization: Bearer <REMEDIATION_SERVICE_INTERNAL_SECRET>`. The same secret is also accepted in `x-internal-secret`, for a platform that puts its own identity token in the bearer; the API sends both.
 
 The JSON request is validated by `src.models.RepairRequest` with unknown fields rejected. Required security bindings are:
 
@@ -14,8 +18,6 @@ The JSON request is validated by `src.models.RepairRequest` with unknown fields 
 
 The policy's `verification_checks` are fixed argv arrays selected by the trusted control plane, never model-selected shell strings. The list may be empty when `require_generated_regression_test` is true, which is the default; with it false, the policy must supply at least one `exploit` and one `behavior` check. A `ready` result always requires a digest-pinned sandbox runner image. Check kinds are `existing_test`, `typecheck`, `build`, `scanner`, `exploit`, and `behavior`.
 
-## Generated regression tests
-
 ## Agent context and patch shape
 
 `read_file` returns `lines`, a list of `[line_number, text]` pairs carrying the 1-based line number and the exact text of each line, plus `truncated`. A truncated read drops whole trailing lines and lowers `line_end` to match, so a numbered line is always the line the file holds. `original_lines` in a patch hunk are these `text` values copied back unchanged.
@@ -26,7 +28,9 @@ Once the message history is estimated above `policy.max_working_set_tokens`, con
 
 `propose_patch.changes` are line-range hunks, not whole files. Each is `{path, finding_id, start_line, original_lines, replacement_lines}`, where `finding_id` names the finding the hunk fixes (an import-only hunk names the finding whose fix needs it; an id outside the task's findings is rejected as `hunk_finding_unknown`) and `original_lines` are the lines the hunk replaces copied back verbatim from `read_file` and neither list carries newline characters. The quoted lines are the anchor, not the numbers: the service finds them in the exact snapshot, derives the real line range from that match, and computes the replaced digest itself, so no caller is asked to count a range or compute a hash it cannot compute. `start_line` is a hint. It is used only to disambiguate a block that occurs more than once, so a hunk whose quoted lines are unique is applied where they really are even when the hint is wrong. A block that occurs several times and whose hint names none of them is rejected as `original_lines_ambiguous:<path>`, naming the candidate line numbers rather than guessing. Quoted lines that are nowhere in the file are rejected as `original_lines_not_found:<path>`, and the rejection quotes the first line that differs together with what the snapshot holds there. `end_line` and `replaced_sha256` remain accepted for callers that already send them, the digest in prefixed or bare hexadecimal form; each is checked against the located range and disagreement is rejected as `hunk_line_range_inconsistent` or `stale_hunk_digest`. Hunks are applied bottom-up so earlier line numbers stay valid, overlapping hunks on one file are rejected as `overlapping_hunks`, and the file and changed-line caps apply to the applied result. The response still carries each candidate's full `replacement_content`, because that is what the sandbox materializes and what the apply path writes. The regression test remains a complete small file under `.mitig8it/regression/`.
 
-Plan section 8 step 4 requires a reproducer that distinguishes a real repair from disabling the feature. With `require_generated_regression_test: true` the agent's `propose_patch` must supply `regression_tests: [{finding_id, path, content}]`, one entry per finding the patch repairs:
+## Generated regression tests
+
+A candidate must carry a reproducer that distinguishes a real repair from disabling the feature. With `require_generated_regression_test: true` the agent's `propose_patch` must supply `regression_tests: [{finding_id, path, content}]`, one entry per finding the patch repairs:
 
 - `finding_id` must be one of the task's finding ids, and each finding may have at most one test. An unknown id is rejected as `regression_test_finding_unknown`, a second test for the same finding as `duplicate_regression_test_finding`, and the retired single `regression_test` field as `regression_tests_required`.
 - `path` must be `.mitig8it/regression/<name>.test.{js,cjs,mjs}` for a JavaScript group or `.mitig8it/regression/<name>.test.py` for a Python group, and must not name a file the snapshot already carries. Any other path, including a nested subdirectory or an application file, is rejected by patch policy.
@@ -38,23 +42,39 @@ Each test is written into both the baseline and the candidate workspace and exec
 
 ### Runtime load check
 
-A syntax check proves a changed file parses; it does not prove its top level runs. After the syntax check, patch policy materializes the candidate tree into a temporary directory and loads every changed `.js`, `.cjs`, and `.mjs` file with `node -e` (a `require` for CommonJS, a dynamic `import` for `.mjs`) and every changed `.py` file with `runpy.run_path` under a module name that is not `__main__`, in both cases under a 10-second timeout. A module that throws when loaded, such as a `ReferenceError` or a `NameError` for an identifier used without its import, is rejected as `candidate_load_failed:<path>` with the runtime's diagnostic, so the agent adds the missing `require` or `import` in another hunk of the same call. A module that cannot be loaded for a reason the candidate did not introduce is a recorded limitation rather than a failure: a dependency the snapshot declares but does not carry (`MODULE_NOT_FOUND`), an ES module Node cannot `require`, an environment variable a Python module reads at import time, a timeout, a host without the runtime, or an original module that already throws on load.
+A syntax check proves a changed file parses; it does not prove its top level runs. Loading a changed module would run whatever it runs on import, which is untrusted execution, so no service path loads one: `build_patch_bundle` and `combine_patch_bundles` are always called with `load_checks=False`, and every changed file records the limitation `runtime load check not performed on the service host for <path>: module execution is deferred to the configured verifier; static checks do not establish runtime behavior`. The generated regression test, which loads the module inside the sandbox, is what exercises its top level. The host loader (`load_checks=True`, which reports `candidate_load_failed:<path>`) remains only for explicit diagnostics on trusted development fixtures.
 
 ### Repair families and languages
 
-A finding is classified into one of five families from its CWE and rule text. Language follows the affected file's extension: `.js`, `.jsx`, `.ts`, `.tsx`, `.mjs`, `.cjs` are JavaScript and `.py` is Python; a group that mixes both is split by language before any agent runs.
+A finding is classified into one of eight families from its rule ID, CWE, category, title, message, and internal type (`families.rule_family`). Language follows the affected file's extension: `.js`, `.jsx`, `.ts`, `.tsx`, `.mjs`, `.cjs` are JavaScript, `.py` is Python, and a `.yml` or `.yaml` file under `.github/workflows/` is a workflow. A group that mixes languages is split by language before any agent runs.
 
-| Family | JavaScript | Python |
+| Family | JavaScript | Python | Workflow | Verified by |
+| --- | --- | --- | --- | --- |
+| `sql_parameterization` | yes | yes | no | regression test |
+| `command_arguments` | yes | yes | no | regression test |
+| `path_containment` | yes | yes | no | regression test |
+| `hardcoded_credential` | yes | yes | no | regression test |
+| `code_injection_eval` | yes | yes | no | regression test |
+| `password_hashing` | yes | yes | no | regression test |
+| `cookie_flags` | yes | yes | no | regression test |
+| `workflow_hardening` | no | no | yes | static assertion |
+
+A family is listed for a language only once the harness can observe the repair. A finding whose family is not supported for its language is reported in `skipped` as `unsupported_rule_family`; what refuses a finding otherwise is its shape, through the static gates below.
+
+Before any agent runs, a finding may also be reported in `skipped` as `rule_family_disabled` (the family is not in `policy.allowed_rule_families`), `affected_source_missing` (the affected path is absent from the snapshot), `protected_path` (the path is under `policy.forbidden_path_prefixes` or named in `policy.forbidden_filenames`, so no repair could be applied), `unsupported_language` (not JavaScript, Python, or a workflow), or one of the static gate codes:
+
+| Code | Applies to | Meaning |
 | --- | --- | --- |
-| `sql_parameterization` | yes | yes |
-| `command_arguments` | yes | yes |
-| `path_containment` | yes | yes |
-| `hardcoded_credential` | yes | yes |
-| `code_injection_eval` | yes | yes |
+| `pg_dependency_not_proven` | JavaScript SQL | The snapshot declares no `pg` dependency. |
+| `ambiguous_query_api` | Python SQL | The query reaches no known driver `execute()`, so the placeholder style cannot be chosen safely. |
+| `shell_pipeline_unsupported` | Command | The command string's own literal text carries a pipeline, a redirection, a separator, or a substitution, which no argument list expresses. |
+| `model_authored_command` | Command | The command was found by a `*-llm-output-shell` rule, so its whole text is a language model's answer, and an argument list would only move the model's choice of program from the shell to `argv[0]`. |
+| `dynamic_code_unsupported` | JavaScript eval | A `new Function`, `new vm.Script`, or `vm` compile call hands back something the module calls later, so no data parser stands in for it. |
+| `password_hash_used_for_lookup` | Password hashing | The digest is looked up in a store rather than compared, and a salted hash can never match a lookup. |
+| `password_hash_called_from_other_module` | Password hashing | Another module calls the hashing function, and changing what it returns would break those callers. |
+| `cookie_samesite_none_is_deliberate` | Cookie flags | The cookie sets `SameSite=None`, which is how a cookie is made cross-site on purpose. |
 
-Both toolchains carry every family. A family is listed for a language only once the harness can observe the repair: the Node harness records environment reads, and it records `eval`, `new Function`, the `vm` compile calls, and a string `setTimeout`/`setInterval` without running any of them. A finding whose family is not supported for its language is reported in `skipped` as `unsupported_rule_family`; what refuses a finding today is the shape, through the static gates below.
-
-Before any agent runs, a finding may also be reported in `skipped` as `rule_family_disabled` (the family is not in `policy.allowed_rule_families`), `affected_source_missing` (the affected path is absent from the snapshot), `unsupported_language` (neither JavaScript nor Python), or one of the static gate codes: `pg_dependency_not_proven` (a JavaScript SQL repair whose snapshot declares no `pg` dependency), `shell_pipeline_unsupported` (the command string's own literal text carries a pipeline, a redirection, a separator, or a substitution, which no argument list expresses), `ambiguous_query_api` (a Python query that reaches no known driver `execute()`, so the placeholder style cannot be chosen safely), and `dynamic_code_unsupported` (a JavaScript `new Function`, `new vm.Script`, or `vm` compile call, which hands back something the module calls later, so no data parser stands in for it), and `model_authored_command` (a command found by a `*-llm-output-shell` rule, whose whole text is a language model's answer, so an argument list would only move the model's choice of program from the shell to `argv[0]`). These gates are abstentions by design; they cost no budget and no provider call.
+These gates are abstentions by design; they cost no budget and no provider call.
 
 ### Service-generated proofs and template-first patches
 
@@ -159,7 +179,7 @@ pass by refusing everything.
 
 ### Static undefined-name check
 
-After the load check, patch policy parses every changed Python file with `ast` and rejects a name the change introduces that the file binds nowhere (builtins, parameters, imports, definitions, assignments, `global` declarations, and exception, loop, comprehension, and pattern targets all count, wherever they appear) as `undefined_name:<name>`, because such a name raises `NameError` only when its function runs, which neither `py_compile` nor the load check reaches. A name the original file already used unbound is not held against the candidate, and a star import or a call to `exec`, `globals`, `locals`, or `vars` makes the check abstain. Changed JavaScript and TypeScript files get a lexical equivalent for identifiers the change introduces in call or member-root position that no declaration, import, `require`, parameter, or `catch` binding in the file could bind, such as `execFile(...)` added without its `require`; the guidance tells the agent to add the import in another hunk of the same call.
+After the syntax check, patch policy parses every changed Python file with `ast` and rejects a name the change introduces that the file binds nowhere (builtins, parameters, imports, definitions, assignments, `global` declarations, and exception, loop, comprehension, and pattern targets all count, wherever they appear) as `undefined_name:<name>`, because such a name raises `NameError` only when its function runs, which `py_compile` does not reach. A name the original file already used unbound is not held against the candidate, and a star import or a call to `exec`, `globals`, `locals`, or `vars` makes the check abstain. Changed JavaScript and TypeScript files get a lexical equivalent for identifiers the change introduces in call or member-root position that no declaration, import, `require`, parameter, or `catch` binding in the file could bind, such as `execFile(...)` added without its `require`; the guidance tells the agent to add the import in another hunk of the same call.
 
 The engine also derives, from the candidate alone and without any fixture:
 
@@ -211,7 +231,7 @@ Every candidate's evidence carries `evidence.verification_level`:
 
 Levels are ordered `static_assertion` < `development_unverified` < `independent_sandbox`. The last two differ from each other in how well isolated the thing that executed the repair was; `static_assertion` differs in kind, because nothing executed.
 
-`isolated_job` is removed. It was the level of the Cloud Run job sandbox driver, which was its only producer and was deleted when production left Google Cloud. Broker evidence that still claims it is an unrecognized level and is returned as `inconclusive` with `sandbox_evidence_invalid`. `policy.allow_isolated_job_verification` is still accepted so existing callers validate, and it has no effect.
+`isolated_job` is removed, together with the `cloud_run_job` driver that was its only producer. Broker evidence that still claims it is an unrecognized level and is returned as `inconclusive` with `sandbox_evidence_invalid`. `policy.allow_isolated_job_verification` is still accepted so existing callers validate, and it has no effect.
 
 ### Static assertion
 
@@ -221,7 +241,7 @@ A candidate is verified at `static_assertion` when all five of these hold and th
 2. **The same rule does not match the patched file anywhere.** Not "not at that line": anywhere in the file. Refused as `static_assertion_rule_still_matches_patch`.
 3. **The patch touches only the finding's own file, and within it only lines inside the finding's region plus whatever the template declares.** The template's declaration is its hunk list, so a repair that has to add an import above the finding says so by carrying a hunk there. Refused as `static_assertion_patch_changes_another_file` or `static_assertion_patch_changes_unrelated_line`, and decided from the patch alone before a single rule is run.
 4. **No rule that did not already match the original file matches the patched file.** Both rule tiers answer, because a patch written for a tier 2 finding can introduce a shape only tier 1 recognizes. A rule that already matched the original is not this patch's doing and does not refuse it. Refused as `static_assertion_patch_introduces_new_rule_match`.
-5. **Nothing was executed, and the evidence says so in those words.** `evidence.executed` is `false` and `evidence.nothing_executed` is the sentence "No code was executed." This reaches the bundle build: the ordinary build requires the patched module to check that it still loads, which runs whatever that module runs on import, so the static assertion path asks for the build without it and records `runtime load check not performed for <path>` as a limitation. The parse-only syntax check and the static undefined-name check still run; neither evaluates the file.
+5. **Nothing was executed, and the evidence says so in those words.** `evidence.executed` is `false` and `evidence.nothing_executed` is the sentence "No code was executed." No bundle build loads the patched module (see Runtime load check above), and each changed file records the `runtime load check not performed on the service host` limitation. The parse-only syntax check and the static undefined-name check still run; neither evaluates the file.
 
 The match sets come from the analysis service, which owns the rules and the scanner (`POST /verify/static-assertion`, or the same module imported in-process where the two run together). An oracle that cannot answer refuses the candidate: no answer is not an empty match set, and an empty match set is the shape of the thing being claimed.
 
@@ -231,13 +251,13 @@ The level is **never an upgrade**. A finding whose repair execution can prove ta
 
 Every statically asserted candidate carries, at minimum, these limitations: that nothing was executed and what was checked instead, that no regression test reproduced the finding so nothing demonstrates the vulnerability was present before the change or absent after it, that the repository's original test suite was not run, that no type check or build was run, and that the patched module's load was not checked.
 
-**A batch carries one kind of evidence.** A statically asserted candidate says nothing ran; an executed one says a test failed before the change and passed after it. Labelling one batch with whichever of the two a reader happened to look at would be dishonest, so when a job produces any executed candidate its statically asserted candidates are dropped and reported with `static_assertion_not_combined`. A batch of statically asserted candidates is combined and asserted again over the union, without a load check for the same reason the individual builds have none. Combining the two kinds properly is possible and is not implemented.
+**A batch carries one kind of evidence.** A statically asserted candidate says nothing ran; an executed one says a test failed before the change and passed after it. Labelling one batch with whichever of the two a reader happened to look at would be dishonest, so when a job produces any executed candidate its statically asserted candidates are dropped and reported with `static_assertion_not_combined`. A batch of statically asserted candidates is combined and asserted again over the union. Combining the two kinds properly is possible and is not implemented.
 
 A sandbox driver may never report this level. It is produced by the verifier itself from a scanner answer, so broker evidence claiming `static_assertion` is rejected as an unrecognized level (`SANDBOX_VERIFICATION_LEVELS` in `verification/verifier.py` is the set a driver may claim; `VERIFICATION_LEVELS` is the set a candidate may carry).
 
 ### Installed dependencies
 
-`policy.install_dependencies` (default `false`) lets the sandbox install the repository's own dependencies into the verification workspace while the snapshot is being materialized, before the first check runs. **It is implemented for the development-only local subprocess driver and nowhere else.** The Kubernetes driver does not install anything, and a request that asks them to is served exactly as it was before.
+`policy.install_dependencies` (default `false`) lets the sandbox install the repository's own dependencies into the verification workspace while the snapshot is being materialized, before the first check runs. **It is implemented for the development-only local subprocess driver and nowhere else.** The Kubernetes driver does not install anything, and a request that asks it to is served as if the flag were off.
 
 That is deliberate and it is a measurement rather than a plan. A dependency-free sandbox can only load a dependency-free module, and `docs/validation/pairs-2026-09.md` counted the price: 81 supported-family findings on the 23-repository corpus are refused as `dependency_not_available_in_sandbox`, against 8 that verify, every one of them a module with no imports beyond the standard library. The "With dependencies installed" section of that page is what happened when the dependencies were actually installed. 80 of the 81 modules became loadable and 7 of them produced a complete pair, and **not one of the 7 verified**: each one still failed identically on both trees. The reasons are in the page. Installing dependencies is therefore a flag the measurement needs and not a capability the isolated sandbox has earned, and the supply-chain cost of giving a production verification run a package registry is not paid for something that converts nothing.
 

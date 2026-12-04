@@ -56,11 +56,11 @@ const claim = await pool.query(
 
 Semantics this produces:
 
-- **No existing row** — inserts, `inserted = true`, proceed with processing.
-- **Existing row is `failed`** — reclaimed, `inserted = false`, proceed with processing. This is the fix for case 1.
-- **Existing row is `received` and older than the staleness window** — treated as orphaned, reclaimed, proceed. This is the fix for case 2.
-- **Existing row is `received` and recent** — the `DO UPDATE ... WHERE` does not match, so zero rows return. Another worker owns it; do not process.
-- **Existing row is `processed`** — zero rows return. A genuine duplicate.
+- **No existing row**: inserts, `inserted = true`, proceed with processing.
+- **Existing row is `failed`**: reclaimed, `inserted = false`, proceed with processing. This is the fix for case 1.
+- **Existing row is `received` and older than the staleness window**: treated as orphaned, reclaimed, proceed. This is the fix for case 2.
+- **Existing row is `received` and recent**: the `DO UPDATE ... WHERE` does not match, so zero rows return. Another worker owns it; do not process.
+- **Existing row is `processed`**: zero rows return. A genuine duplicate.
 
 Note why this is race-safe: `ON CONFLICT DO UPDATE` takes a row lock and re-evaluates its `WHERE` against the committed row, so if two workers race for the same stale row, the loser sees the winner's refreshed `received_at` and correctly returns zero rows. Do not reintroduce a preliminary SELECT.
 
@@ -121,7 +121,7 @@ Scoping on `commit_sha` matters: a `synchronize` event with a new head SHA is a 
 
 ### 4. Log the claim outcome
 
-Emit one structured log line per delivery recording which path was taken — `inserted`, `reclaimed_failed`, `reclaimed_stale`, `already_processed`, or `in_flight` — alongside `deliveryId`, `event`, and `correlationId`, using the existing `logger`. Derive `reclaimed_*` from the pre-claim status where available; it is acceptable to log `reclaimed` without distinguishing the two sub-cases if that keeps the claim to a single query. This is the only visibility into whether orphaned deliveries are actually occurring in production, so it must not be dropped.
+Emit one structured log line per delivery recording which path was taken; `inserted`, `reclaimed_failed`, `reclaimed_stale`, `already_processed`, or `in_flight`; alongside `deliveryId`, `event`, and `correlationId`, using the existing `logger`. Derive `reclaimed_*` from the pre-claim status where available; it is acceptable to log `reclaimed` without distinguishing the two sub-cases if that keeps the claim to a single query. This is the only visibility into whether orphaned deliveries are actually occurring in production, so it must not be dropped.
 
 ### 5. Leave the failure path alone
 
@@ -146,7 +146,7 @@ Simulate cases 1-4 by controlling what the mocked claim query returns (`rowCount
 ## Acceptance criteria
 
 1. `npm run lint` and `npm test` pass in `services/api-service`; all existing tests still pass alongside the new ones.
-2. No schema migration is added — this task is code-only. The `delivery_id` unique constraint the claim relies on already exists.
+2. No schema migration is added; this task is code-only. The `delivery_id` unique constraint the claim relies on already exists.
 3. All SQL stays parameterized. `make_interval(mins => $4::int)` is the parameterized form; do not build an interval by string concatenation.
 4. `WEBHOOK_STALE_MINUTES` is documented in `.env.example` and `docs/getting-started/environment.md`.
 5. The PR description states explicitly what happens on redelivery of a `processed` webhook (no-op, intended) and confirms the duplicate-run guard from step 3 is present and tested.
@@ -155,5 +155,5 @@ Simulate cases 1-4 by controlling what the mocked claim query returns (`rowCount
 
 - Commit message: single line, imperative, no Co-Authored-By trailer.
 - CommonJS requires, existing `{ error: '...' }` response shape, existing `logger` usage.
-- Do not touch `services/github-service/src/routes/webhooks.js` in this task — that file is a separate, unauthenticated second ingress slated for deletion in its own change.
+- Do not touch `services/github-service/src/routes/webhooks.js` in this task; that file is a separate, unauthenticated second ingress slated for deletion in its own change.
 - Do not add Cloud Run `--min-instances` / `--no-cpu-throttling` flags here; that is a related but separate deploy-configuration task.

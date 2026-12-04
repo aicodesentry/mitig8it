@@ -1,6 +1,6 @@
 # GitHub Action trial on ten real repositories, September 2026
 
-The Mitig8it action, installed on private copies of ten real repositories, run on a pull request
+The mitig8it action, installed on private copies of ten real repositories, run on a pull request
 in each, and read as the maintainer of those repositories would read it. Nobody was asked for
 permission and nothing was staged: the action ran from
 `aicodesentry/mitig8it/action@integration/2026-09-24` on GitHub's own runners, with the

@@ -64,3 +64,10 @@ existing 63 remediation fixtures remain a separate repair/verification corpus an
 counted as recommendation-quality cases. Neither catalog is CI-ready proof of precision or a
 security guarantee: the validator checks fixture contracts offline, not model behavior, repair
 correctness, production prevalence, or independent human-auditor agreement.
+
+## Catalog descriptions
+
+Each catalog has a companion document describing its cases, scenarios and sources:
+[APPLICATION_SOURCES.md](APPLICATION_SOURCES.md) and [AGENT_SOURCES.md](AGENT_SOURCES.md) for v1,
+[APPLICATION_SOURCES_V2.md](APPLICATION_SOURCES_V2.md) and [AGENT_SOURCES_V2.md](AGENT_SOURCES_V2.md)
+for v2.

@@ -1,155 +1,123 @@
-# Local Development
+# Local development
 
-This repository is optimized for Docker Compose local development with a single root `.env` file.
+This guide is for contributors who want to run mitig8it on their own machine. It covers the
+Docker Compose stack, running one service on its own, the test suites, and testing real GitHub
+webhooks. Environment variables are described in [environment.md](environment.md).
 
 ## Prerequisites
 
-- Docker Desktop or another Docker engine with Compose support.
-- Node.js 20 for standalone frontend/API/GitHub service work.
-- Python 3.11 for standalone analysis-service work.
-- GitHub OAuth App and GitHub App credentials for end-to-end auth/webhook flows.
+- Docker with Compose.
+- Node.js 22 or later, for running the frontend, API or GitHub service outside Docker.
+- Python 3.11, for running the analysis service outside Docker (the remediation service image
+  uses Python 3.12).
+- A GitHub OAuth App and a GitHub App, only if you want the full sign-in and webhook flow. See
+  [github-app.md](github-app.md).
 
-## Bootstrap
+## Start the stack
 
 ```bash
 ./scripts/setup-local-dev.sh
 ./scripts/install-git-hooks.sh
 ./scripts/validate-env.sh
-docker-compose up --build
+docker compose up --build
 ```
 
-`setup-local-dev.sh` creates `.env` from `.env.example` if needed and fills local-only secrets. You must still add real GitHub credentials before the full OAuth/App flow works.
-
-## Local URLs
+`setup-local-dev.sh` creates `.env` from `.env.example` if it does not exist and generates the
+local-only secrets. Add real GitHub credentials to `.env` before you try the sign-in or webhook
+flow.
 
 | Component | URL |
-|---|---|
+| --- | --- |
 | Frontend | `http://localhost:5173` |
-| API service | `http://localhost:3000` |
-| API health | `http://localhost:3000/health` |
+| API service | `http://localhost:3000` (health: `/health`) |
 | Prometheus | `http://localhost:9090` |
 
-In Compose, `github-service` and `analysis-service` are exposed only to the Docker network:
+The GitHub service (`github-service:50051`) and the analysis service (`analysis-service:50052`)
+are gRPC servers reachable only on the Compose network. The API calls them over gRPC with the
+shared `x-internal-secret`. See [internal-grpc-auth.md](../runbooks/internal-grpc-auth.md).
 
-- `http://github-service:3002`
-- `http://analysis-service:8001`
+## What Compose starts
 
-Run those services standalone or add temporary port mappings if you need direct browser/curl access from the host.
+`docker compose up --build` with no service names starts all eleven services:
 
-## Compose Stack
+| Service | Notes |
+| --- | --- |
+| `postgres` | `postgres:15-alpine`, initialised by `infrastructure/docker/postgres/init.sql`. |
+| `api-service` | Host port 3000. Creates the schema on startup in local development. |
+| `api-worker` | Same image, runs `node src/workers/index.js` for remediation job stages. |
+| `github-service` | gRPC, Compose network only. |
+| `analysis-service` | gRPC, Compose network only. |
+| `remediation-service` | Host port 8002. |
+| `remediation-worker` | Same image, runs `python -m src.worker`. |
+| `sandbox-broker` | Host port 8003. |
+| `otel-collector` | Ports 4317 and 4318. Prints redacted traces to stdout and keeps nothing. |
+| `frontend` | Host port 5173. |
+| `prometheus` | Host port 9090. |
 
-`docker-compose.yml` starts eleven services:
-
-- `postgres` from `postgres:15-alpine`, initialized by `infrastructure/docker/postgres/init.sql`.
-- `api-service` on host port `3000`.
-- `api-worker`, the same image running `node src/workers/index.js`, with `REMEDIATION_WORKER_ENABLED=true`.
-- `github-service` on Docker port `3002`.
-- `analysis-service` on Docker port `8001`.
-- `remediation-service` on host port `8002`.
-- `remediation-worker`, the same image running `python -m src.worker`.
-- `sandbox-broker` on host port `8003`.
-- `otel-collector` on `4317` and `4318`, configured by `infrastructure/remediation/otel/collector-dev.yaml`.
-- `frontend` on host port `5173`.
-- `prometheus` on host port `9090`.
-
-The API waits for Postgres health and starts after the GitHub and analysis containers are started. The API service bootstraps schema locally via `ensureDatabaseSchema()`.
-
-`docker compose up --build` with no service list starts all of them. To work on analysis only, name the services you need. The remediation services are useful on their own:
+To work on part of the system, name the services you need. For example, the remediation path:
 
 ```bash
 docker compose build remediation-service remediation-worker sandbox-broker
 docker compose up api-service api-worker remediation-service remediation-worker sandbox-broker otel-collector
 ```
 
-Compose leaves `REMEDIATION_ENABLED` false, so every remediation capability is off until a developer opts in, and `REPAIR_LLM_BASE_URL`, `REPAIR_LLM_API_KEY`, and `REPAIR_LLM_MODEL` are empty by default, so the repair loop abstains rather than calling a model. Both sandbox attestation gates are false and must stay false: nothing this stack reports can justify setting either to true. See [the remediation runbook](../runbooks/remediation.md) for the rest.
+Compose leaves `REMEDIATION_ENABLED` false, so every remediation capability stays off until you
+turn it on, and the `REPAIR_LLM_*` settings are empty, so the repair loop abstains instead of
+calling a model. Both sandbox attestation gates are false and must stay false: this stack has no
+isolation that could justify them. See the
+[remediation service README](../../services/remediation-service/README.md) and the
+[remediation runbook](../runbooks/remediation.md).
 
-## Common Commands
+## Common commands
 
 ```bash
-# Start or rebuild the full stack
-docker-compose up --build
-
-# Stop containers
-docker-compose down
-
-# Stop containers and remove DB/Prometheus volumes
-docker-compose down -v
-
-# Validate required root env vars
-./scripts/validate-env.sh
-
-# Check app/service health helpers
-./scripts/health-check.sh
-./scripts/monitor-services.sh
-
-# Run local happy-path smoke script
-./scripts/e2e-happy-path.sh
+docker compose up --build      # start or rebuild everything
+docker compose down            # stop
+docker compose down -v         # stop and delete the Postgres and Prometheus volumes
+./scripts/validate-env.sh      # check the required variables in .env
+./scripts/health-check.sh      # check service health
+./scripts/e2e-happy-path.sh    # local end-to-end smoke test
 ```
 
-## Standalone Services
+Every script in `scripts/` is described in [scripts/README.md](../../scripts/README.md).
 
-Use standalone mode when you are iterating on one service and want faster restarts.
+## Run one service outside Docker
+
+Use this when you are changing one service and want faster restarts. The Node services load the
+root `.env` themselves.
 
 ```bash
 # Frontend
-cd frontend
-npm install
-npm run dev
+cd frontend && npm install && npm run dev
 
 # API
-cd services/api-service
-npm install
-npm run dev
+cd services/api-service && npm install && npm run dev
 
-# GitHub service
-cd services/github-service
-npm install
-npm run dev
-
-# Analysis service
-cd services/analysis-service
-pip install -r src/requirements.txt
-uvicorn src.main:app --reload --port 8001
+# GitHub service, in gRPC mode as the API uses it
+cd services/github-service && npm install && SERVICE_MODE=grpc npm run dev
 ```
 
-The API and GitHub service load the root `.env` automatically. For analysis-service standalone runs:
+The analysis service does not read `.env` itself, so export it first:
 
 ```bash
-set -a
-source .env
-set +a
+set -a; source .env; set +a
 cd services/analysis-service
-uvicorn src.main:app --reload --port 8001
+pip install -r src/requirements.txt
+python src/analysis_grpc_server.py          # gRPC server, port 50052
+uvicorn src.main:app --reload --port 8001   # HTTP app, used by benchmarks and scripts
 ```
+
+When the API runs outside Docker, point it at the gRPC servers with `GITHUB_GRPC_URL` and
+`ANALYSIS_GRPC_URL` (for example `localhost:50051` and `localhost:50052`).
 
 ## Tests
 
 ```bash
-# Frontend
-cd frontend
-npm run lint
-npm test
-npm run build
-
-# API service
-cd services/api-service
-npm run lint
-npm test
-
-# GitHub service
-cd services/github-service
-npm run lint
-npm test
-
-# Analysis service
-cd services/analysis-service/src
-pip install -r requirements-test.txt
-pytest tests -q
-
-# Remediation service
-cd services/remediation-service
-pip install -r requirements-test.txt
-python -m pytest tests
+cd frontend && npm run lint && npm test && npm run build
+cd services/api-service && npm run lint && npm test
+cd services/github-service && npm run lint && npm test
+cd services/analysis-service/src && pip install -r requirements-test.txt && pytest tests -q
+cd services/remediation-service && pip install -r requirements-test.txt && python -m pytest tests
 ```
 
 Suites that need a disposable database, a browser, or the benchmark harness:
@@ -158,40 +126,35 @@ Suites that need a disposable database, a browser, or the benchmark harness:
 cd services/api-service && npm run test:integration:remediation
 cd services/api-service && npm run test:integration:access
 cd services/api-service && npm run test:integration:lifecycle
+cd services/api-service && npm run test:integration:purge
 cd services/api-service && npm run test:integration:transport
+cd services/api-service && npm run test:integration:runtime-role
 cd services/github-service && npm run test:remediation
-cd frontend && npm run test:remediation-browser
+cd frontend && npm run test:remediation-browser     # Playwright, fixtures only
 python benchmarks/remediation/evaluate.py --suite seed
 python -m unittest benchmarks.remediation.tests.test_evaluate
 ```
 
-## Observability
+`make test` runs every suite and `make bench` runs the precision gates and the evaluation corpus.
+See [CONTRIBUTING.md](../../CONTRIBUTING.md).
 
-Prometheus config lives in [infrastructure/prometheus/prometheus.yml](../../infrastructure/prometheus/prometheus.yml).
+## Metrics and traces
 
-Local Prometheus scrapes:
+Local Prometheus is configured in
+[infrastructure/prometheus/prometheus.yml](../../infrastructure/prometheus/prometheus.yml). The
+compose `otel-collector` receives traces from the API, the API worker and the repair service. What
+is collected in production is described in the [observability runbook](../runbooks/observability.md).
 
-- `api-service:3000/metrics`
-- `github-service:3002/metrics`
-- `analysis-service:8001/metrics`
-
-Those three targets are Docker Compose hostnames. Nothing scrapes the deployed services, and no deploy workflow sets an OTLP endpoint, so metrics and traces exist locally only.
-
-In production, metrics endpoints require `x-internal-secret`. Locally, the API and GitHub service only enforce metrics auth when `NODE_ENV=production`; the analysis service always requires internal auth for `/metrics`.
-
-The compose `otel-collector` receives remediation traces from the API, the API worker, and the repair service over `http://otel-collector:4318`. Its development config has no upstream exporter, no tail sampling, and no persistence: it prints redacted telemetry to stdout and keeps nothing.
-
-## Webhook Testing
-
-For real GitHub webhook testing:
+## Test with real GitHub webhooks
 
 1. Start the API locally.
-2. Create a public tunnel to `http://localhost:3000`.
-3. Set the GitHub App webhook URL to `<public-url>/webhooks/github`.
-4. Set the same secret in GitHub and `GITHUB_WEBHOOK_SECRET`.
-5. Trigger installation or pull request events.
+2. Open a public tunnel to `http://localhost:3000`.
+3. Set your development GitHub App's webhook URL to `<tunnel-url>/webhooks/github`.
+4. Use the same secret in the GitHub App and in `GITHUB_WEBHOOK_SECRET`.
+5. Open a pull request on a repository where the App is installed.
 
-The local validation helper can create a temporary branch/PR and poll for Mitig8it feedback:
+`scripts/live-suggestion-validation.sh` creates a temporary branch and pull request and waits for
+the review:
 
 ```bash
 TARGET_REPO=owner/repo ./scripts/live-suggestion-validation.sh

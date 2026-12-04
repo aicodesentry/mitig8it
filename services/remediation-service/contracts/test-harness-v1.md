@@ -9,6 +9,8 @@ manifest entry, and a proposal that writes to it is rejected as `harness_path_pr
 
 Source: `services/remediation-service/src/sandbox/harness.js` (Node 22 LTS, built-ins only, under 32 KB).
 
+This contract defines the harness API a JavaScript or TypeScript regression test may use. It is for anyone writing, generating, or reviewing such a test, and for contributors changing the harness.
+
 ## TypeScript
 
 The sandbox has no TypeScript toolchain and gets none. What it has is Node's own type stripper,

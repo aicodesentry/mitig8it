@@ -1,7 +1,7 @@
 # Development evaluation with optional LangSmith
 
 This workflow exercises the local remediation pipeline with checked-in fixtures and a
-scripted provider. It needs no model key, deployed service, or Google Cloud resources.
+scripted provider. It needs no model key, deployed service or cloud resources.
 LangSmith is an optional destination for explicitly uploaded experiment results.
 
 ## Observe

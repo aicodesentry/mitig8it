@@ -1,7 +1,7 @@
 # The codesentry namespace
 
 The product is Mitig8it. It was called CodeSentry, and the rename was never finished.
-[overview.md](overview.md) admits this in one line: "The repository still uses the `codesentry`
+[overview.md](../architecture/overview.md) admits this in one line: "The repository still uses the `codesentry`
 namespace in database names, metrics, package metadata, and Cloud Run resources." An architecture
 review flagged that line as a maintenance smell in a product about to be published and pinned by
 strangers.

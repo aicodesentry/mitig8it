@@ -1,7 +1,9 @@
-# Licensing, for someone packaging this
+# Licensing
 
-The short answer: everything in this repository is Apache License 2.0, and there is no vendored
-third-party source to reason about separately.
+This page explains which licence covers each part of the mitig8it repository, where the detection
+rules come from, and what contributors agree to. It is for anyone packaging, redistributing or
+contributing to mitig8it. In short: everything in this repository is under the Apache License 2.0,
+and there is no vendored third-party source to reason about separately.
 
 ## What covers what
 
@@ -11,7 +13,7 @@ third-party source to reason about separately.
 | Detection rules, `services/analysis-service/src/opengrep_rules/` | Apache 2.0 | Original work of this repository. See below, because this is the part a packager should check. |
 | Documentation under `docs/`, `README.md`, the runbooks | Apache 2.0 | Same terms as the code. |
 | Benchmark corpora under `benchmarks/` | Apache 2.0 | The fixtures are written here. The vulnerable corpus under `benchmarks/vulnerable-corpus/` contains no third-party source: it holds labels, adjudications and a fetcher that downloads each upstream repository at a pinned revision at run time. Those repositories keep their own licences and are recorded with them. |
-| Dependencies | Their own | Declared in the lockfiles. The release workflow attaches an SPDX SBOM to each release, which is the artifact to audit rather than this document. |
+| Dependencies | Their own | Declared in the lockfiles. The release workflow attaches an SPDX SBOM of the Action image to each release; no release has been cut yet. |
 
 ## Why the rules deserve a sentence of their own
 
@@ -38,6 +40,6 @@ agreement and no copyright assignment. `.github/workflows/dco.yml` enforces the 
 
 ## What this document is not
 
-It is not legal advice, and it is not a substitute for the SBOM. If you are shipping this
-downstream, read the SBOM attached to the release for the dependency tree, and read
-`third-party-rules.md` if the rule provenance matters to you.
+It is not legal advice, and it is not a substitute for an SBOM. If you are shipping this
+downstream, audit the dependency tree from the lockfiles or a release SBOM, and read
+[third-party-rules.md](third-party-rules.md) if rule provenance matters to you.

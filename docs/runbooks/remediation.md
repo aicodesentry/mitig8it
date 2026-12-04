@@ -1,179 +1,160 @@
 # Remediation operations runbook
 
-**Current production state (AWS, 2026-12-04).** The remediation service does not run in
-production. Its compose service in `infrastructure/aws/host/docker-compose.yml` is in the
-opt-in `remediation` profile, which `deploy.sh` does not start, and the API runs with
-`REMEDIATION_ENABLED=false`. There is no isolated sandbox on AWS, and the service refuses
-`SANDBOX_DRIVER=local` when `DEPLOY_ENVIRONMENT`, `ENVIRONMENT` or `NODE_ENV` is
-`production`. The GKE shape described below was a GCP design that was never applied; the
-GCP project is deleted, so it has no current target.
+This runbook is for operators of the remediation (automatic fix) feature: its state in production, what must be true before it is turned on, and what to do when a job, the sandbox, the model provider, the database, or GitHub misbehaves. How the service works, its reason codes, and every setting are in [services/remediation-service/README.md](../../services/remediation-service/README.md).
 
-## Preconditions before enabling any remediation flag
+## Current state
 
-These preconditions govern a production configuration, meaning one that claims `independent_sandbox` verification. The single-instance development mode described near the end of this runbook is the one documented exception: it ran, on the retired GCP deployment, with the flags on, the local execution backend, the local sandbox driver, both attestation gates false, and `REMEDIATION_ALLOW_DEVELOPMENT_VERIFICATION=true`, on repositories the operator owns. It produces `development_unverified` results only and is not release evidence.
+Remediation does not run in production. On the AWS host the API runs with `REMEDIATION_ENABLED=false`, `REMEDIATION_WORKER_INPROCESS=false`, and `REMEDIATION_WORKER_ENABLED=false`. The `remediation` container in `infrastructure/aws/host/docker-compose.yml` is in the opt-in `remediation` compose profile, which `deploy.sh` does not start. That profile sets `SANDBOX_DRIVER=local` with `DEPLOY_ENVIRONMENT=production`, and the service refuses the local driver in production, so it cannot start on the host. There is no isolated sandbox on AWS.
 
-For anything else, keep `REMEDIATION_ENABLED` false and do not set `SANDBOX_NETWORK_POLICY_ATTESTED=true` or `SANDBOX_NODE_LIMITS_ATTESTED=true` until all of the following have recorded staging evidence:
+Publishing is closed independently of the flags: the API's `publish` and `auto_generate` capabilities require `services/api-service/src/quality-release.json` to declare `remediation_release_verified: true`, and it declares `false` (see [remediation-release-evidence.md](remediation-release-evidence.md)). Do not hand-edit it.
 
-1. The Terraform variables point to an approved existing project/region, existing KMS key, and globally unique artifact bucket. Confirm the resulting API/worker Workload Identity emails are rendered into their Kubernetes ServiceAccounts.
-2. Immutable images and narrow private CIDRs are supplied through `infrastructure/remediation/render_kubernetes.py`; the runner image digest is allowlisted by the broker.
-3. The broker's `sandbox-broker` ServiceAccount can create/list/delete only its one-use Jobs and input Secrets, while a runner pod has no service-account token, no RBAC, and no network/metadata egress.
-4. `SANDBOX_BROKER_URL` reaches the broker over TLS. Confirm `sandbox-broker-tls` contains `tls.crt`/`tls.key`, the certificate SAN matches the ClusterIP DNS name, and the repair image trusts its issuing CA.
-5. The repair service's provider egress is reviewed and enforced by an egress gateway. The base manifests intentionally deny it.
-6. An exploit and behavior check have passed through the actual GKE Sandbox runner with signed broker evidence. A local Docker result is not sufficient.
+The feature runs only in the local development stack, where every result is `development_unverified`.
 
-The repair API/worker persist durable request/result artifacts in CMEK-protected GCS. This does not widen runner authority: the current broker supports inline one-use Secret transfer only. A sandbox payload over 700 KB must return `unsupported`; do not work around the limit by mounting storage, passing cloud credentials, or enabling runner egress.
+## Before enabling remediation outside local development
 
-## Environment checklist
+A configuration that claims `independent_sandbox` verification needs all of the following, with recorded evidence from a non-production deployment, before `REMEDIATION_ENABLED` is set or either `SANDBOX_NETWORK_POLICY_ATTESTED` or `SANDBOX_NODE_LIMITS_ATTESTED` is set to `true`:
 
-In the production shape, the repair service requires `REMEDIATION_SERVICE_INTERNAL_SECRET`, `REPAIR_LLM_BASE_URL`, `REPAIR_LLM_API_KEY`, `REPAIR_LLM_MODEL`, `SANDBOX_BROKER_URL`, `SANDBOX_BROKER_TOKEN`, `SANDBOX_BROKER_ATTESTATION_SECRET`, `SANDBOX_BROKER_ATTESTATION_KEY_ID`, `REMEDIATION_DATABASE_URL`, `REMEDIATION_ARTIFACT_BUCKET`, and `REMEDIATION_ARTIFACT_KMS_KEY`.
+1. A Kubernetes cluster with NetworkPolicy enforcement and a gVisor RuntimeClass, and the manifests in `infrastructure/remediation/` rendered with immutable images and narrow private CIDRs (see [infrastructure/remediation/README.md](../../infrastructure/remediation/README.md)). The runner image digest is in the broker's `SANDBOX_ALLOWED_IMAGE_DIGESTS`.
+2. An artifact store for the `postgres` execution backend. Its client is still Google Cloud Storage, so on AWS that client has to be replaced first.
+3. The broker's `sandbox-broker` ServiceAccount can create, list, and delete only its one-use Jobs and input Secrets; a runner pod has no service-account token, no RBAC, and no network or metadata egress.
+4. `SANDBOX_BROKER_URL` reaches the broker over TLS: `sandbox-broker-tls` holds `tls.crt` and `tls.key`, the SAN matches the Service DNS name, and the repair image trusts the issuing CA.
+5. The repair service's model provider egress goes through a reviewed egress gateway. The base manifests deny it.
+6. An exploit check and a behavior check have passed through the deployed gVisor runner with signed broker evidence. A local Docker result does not count.
+7. `quality-release.json` was produced by the release evidence process, not edited by hand.
 
-That full GKE shape was never deployed. The AWS host would run the repair service from the
-opt-in compose profile with a local control-plane store and an in-process worker and broker.
-`render-env.sh` reads its values from SSM under `/mitig8it/prod/remediation/`:
-`REMEDIATION_SERVICE_INTERNAL_SECRET` (required) and the optional `REPAIR_LLM_BASE_URL`,
-`REPAIR_LLM_API_KEY` and `REPAIR_LLM_MODEL`. The API holds the same internal secret at
-`/mitig8it/prod/api/REMEDIATION_SERVICE_INTERNAL_SECRET`; the provider values are never placed
-on the API. The profile sets `SANDBOX_DRIVER=local`, which the service refuses in production, so
-it cannot start there until an isolated driver exists. Both attestation gates stay false.
+The broker sends sandbox input as a one-use Kubernetes Secret capped at 700 KB. A larger payload must return `unsupported`; do not work around it by mounting storage, passing cloud credentials, or enabling runner egress.
 
-The broker requires `SANDBOX_BROKER_TOKEN`, `SANDBOX_BROKER_ATTESTATION_SECRET`, `SANDBOX_BROKER_ATTESTATION_KEY_ID`, `SANDBOX_BROKER_ID`, `SANDBOX_K8S_NAMESPACE`, `SANDBOX_K8S_SERVICE_ACCOUNT=sandbox-no-access`, `SANDBOX_K8S_RUNTIME_CLASS=gvisor`, `SANDBOX_ALLOWED_IMAGE_DIGESTS`, and initially `SANDBOX_NETWORK_POLICY_ATTESTED=false` plus `SANDBOX_NODE_LIMITS_ATTESTED=false`.
+## Configuration on the AWS host
 
-The dedicated worker is a separate `python -m src.worker` Deployment. It requires the same database/artifact settings and its own rendered Workload Identity. `REMEDIATION_WORKER_ENABLED=true` controls the control-plane polling worker only; it does not wire Cloud Tasks. Publishing comments and check runs additionally requires the existing GitHub service URL and internal secret.
+`render-env.sh` writes each service's env file from SSM Parameter Store. For remediation:
 
-## Ambiguous GitHub write
+- `/mitig8it/prod/remediation/REMEDIATION_SERVICE_INTERNAL_SECRET` (required for the profile), and optionally `REPAIR_LLM_BASE_URL`, `REPAIR_LLM_API_KEY`, and `REPAIR_LLM_MODEL` under the same prefix.
+- `/mitig8it/prod/api/REMEDIATION_SERVICE_INTERNAL_SECRET`, the same value, held by the API. Provider values are never placed on the API.
 
-1. Leave the action in `reconciling`; do not retry a comment or check-run publication manually or by replaying the queue message. No operation writes repository code: the App holds no contents write permission.
-2. Preserve the action ID, manifest digest, expected head/base, and adapter operation ID. Inspect the adapter reconciliation result and its commit marker/parent/tree evidence.
-3. Record only `applied`, `not_applied`, or `unresolved` based on reconciliation. An `unresolved` result blocks the action and pages the owner; it is not permission to regenerate a patch.
-4. Disable application (`REMEDIATION_ENABLED=false`) if any action appears to have bypassed exact-head/manifest checks. Preserve audit and GitHub response evidence before changing flags.
+`infrastructure/aws/set-secrets.sh` creates both internal-secret parameters together. To rotate it, run `bash infrastructure/aws/set-secrets.sh --only REMEDIATION_SERVICE_INTERNAL_SECRET`, then redeploy.
 
-## Automatic generation and inline publication
-
-With `REMEDIATION_GENERATE_ENABLED` and `REMEDIATION_PUBLISH_ENABLED` both on (the capabilities report shows `auto_generate.enabled: true`), the API queues one remediation job for the open, blocking findings of a pull request head right after that head's analysis is published. Rows carry `origin = 'automatic'` and a null `created_by`; a partial unique index allows one automatic job per head, whatever its state, and the queue step never fails or delays the analysis. When the job is ready, the `remediation.ready` outbox event publishes the verified fixes under the app's own inline finding comments: each section is wrapped in `<!-- mitig8it-fix:<candidate id> -->` markers and replaces earlier fix blocks in that comment, so a redelivery or a regeneration updates in place. A section is the GitHub suggestion block for the region on the finding's line, one `Verified: regression test failed on the original code and passed with this change (...)` line, and a collapsed `Details` block (the model's stated intent, the proof, the evidence, the limitations, and the human-in-the-loop sentence); nothing is written above the suggestion. A candidate's other regions of the same file (an added import, a change above the sink) each get a second inline comment on their lines when the diff shows them, marked `<!-- mitig8it-fix-extra:<fingerprint>:<n> -->` plus the same candidate marker, updated in place and removed when a regeneration no longer needs them; an import outside the diff is folded into a short note under the verified line. A fix that cannot be a suggestion at all is shown as a diff block with one line saying why. A finding the repair service skipped receives one `No automatic fix: <reason>` line.
-
-1. To stop automatic generation only, set `REMEDIATION_PUBLISH_ENABLED=false`; manual generation from the panel keeps working. To stop both, set `REMEDIATION_GENERATE_ENABLED=false`.
-2. A `remediation.ready` event that fails on the GitHub adapter backs off and dead-letters after `REMEDIATION_OUTBOX_MAX_ATTEMPTS`; a refusal (`publish_disabled`, `head_moved`, `job_not_ready`) is recorded as delivered with nothing written. `remediation_jobs.inline_fixes_head_sha` records the head the sections were written for.
-3. The adapter reads the pull request head before writing and writes nothing when it moved; it edits only comments authored by the app. Applying a suggestion on GitHub is a normal human push that supersedes the job and starts a fresh analysis, exactly like any other push.
-4. A re-analysis of the same head re-renders the finding comments while queuing no new job, so the API republishes the existing ready jobs' fix sections afterwards. Publication is keyed by candidate marker and therefore idempotent; a duplicated fix section means the marker changed, not that republication ran twice.
-5. Generation is automatic whenever the `auto_generate` capability is on. The panel's "Generate fixes" button is the manual path and remains available while `generate` is on, whether or not `publish` is.
+The remediation flags themselves are set in the `environment` block of the host compose file, not in SSM.
 
 ## Diagnosing a job
 
-`GET /api/remediations/:id/evidence` is the first thing to read. It is authorized like the preview, it is read-only, and unlike the preview it answers in any job state, including a job that repaired nothing, which is exactly the case an operator needs to see. Nothing it returns can be applied.
+`GET /api/remediations/:id/evidence` is the first thing to read. It is authorized like the preview and read-only, and unlike the preview it answers in any job state, including a job that repaired nothing. Nothing it returns can be applied.
 
 It carries `job_id`, `job_state`, `stage`, `head_sha`, `base_sha`, `attempts`, `reason`, a `records[]` index of `{attempt, kind, recorded_at}`, and the persisted payloads by kind:
 
 | Kind | What to look for |
 | --- | --- |
-| `groups` | Per group: the finding IDs, state, reason, and `reason_evidence`, which records whether each finding's proof came from the service or the model, whether its template was `proven`, `not_proven`, `rejected:<code>`, or `not_attempted:<reason>`, and whether each candidate's source was `template`, `model`, or `retry`. This is where a "why did nothing ship" question is answered |
-| `verification` | The baseline and candidate check results, the verification level, and the evidence digest |
-| `agent_trace` | The step sequence with argument digests only. A template pass appears as one `template_patch` step |
-| `usage` | Input and output tokens and provider request IDs. A group the templates proved records zeros |
-| `budget_reservation` | Reserved against settled spend, which is what to check after a provider outage |
-| `candidates` | Per-candidate evidence, including `candidate_source` |
+| `groups` | Per group: finding IDs, state, reason, and `reason_evidence`, which records whether each proof came from the service or the model, whether each template was `proven`, `not_proven`, `rejected:<code>`, or `not_attempted:<reason>`, and whether each candidate came from `template`, `model`, or `retry`. This answers "why did nothing ship". |
+| `verification` | Baseline and candidate check results, the verification level, and the evidence digest. |
+| `agent_trace` | The step sequence with argument digests only. A template pass is one `template_patch` step. |
+| `usage` | Input and output tokens and provider request IDs. A group the templates proved records zeros. |
+| `budget_reservation` | Reserved against settled spend. Check this after a provider outage. |
+| `candidates` | Per-candidate evidence, including `candidate_source`. |
 
-Payloads above 256 KB are dropped at persistence time rather than truncated, so a missing record of a kind that should exist means the payload was oversized, not that the stage did not run.
+Payloads above 256 KB are dropped at persistence time rather than truncated, so a missing record of a kind that should exist means the payload was oversized, not that the stage did not run. Skip reason codes are listed in the service README under "When the service abstains".
+
+`GET /api/pull-requests/:id/remediations` returns the capability report, which says per capability why it is off (`global_kill_switch_off`, `feature_flag_off`, `dependency_not_configured`, `release_evidence_missing`) and lists `rule_families_excluded_by_policy`. After any release that adds a repair family, check that list: an explicit `REMEDIATION_ALLOWED_RULE_FAMILIES_JSON` written before the family existed leaves it off, and the only other symptom is a `No automatic fix: ... disabled by policy` line on pull requests. The API also logs the list once at startup.
+
+## Automatic generation and inline publication
+
+When the `auto_generate` capability is on, the API queues one remediation job for the open, blocking findings of a pull request head right after that head's analysis is published. Rows carry `origin = 'automatic'` and a null `created_by`; one automatic job is allowed per head, and the queue step never fails or delays the analysis.
+
+When the job is ready, the `remediation.ready` outbox event publishes the verified fixes under the app's own inline finding comments, wrapped in `<!-- mitig8it-fix:<candidate id> -->` markers so a redelivery or regeneration updates in place. Each section is a GitHub suggestion block, one line saying what was verified, and a collapsed details block. Other regions of the same candidate (an added import, a change above the sink) get their own inline comment when the diff shows them. A finding the service skipped gets one `No automatic fix: <reason>` line.
+
+1. To stop automatic generation only, set `REMEDIATION_PUBLISH_ENABLED=false`; manual generation from the panel keeps working. To stop both, set `REMEDIATION_GENERATE_ENABLED=false`.
+2. A `remediation.ready` event that fails on GitHub backs off and dead-letters after `REMEDIATION_OUTBOX_MAX_ATTEMPTS` (default 5). A refusal (`publish_disabled`, `job_not_ready`, or a moved head) is recorded as delivered with nothing written. `remediation_jobs.inline_fixes_head_sha` records the head the sections were written for.
+3. GitHub writes happen only after the pull request head is read, and nothing is written if it moved. Only comments authored by the app are edited. Applying a suggestion is a normal human push that supersedes the job and starts a fresh analysis.
+4. A re-analysis of the same head re-renders the finding comments without queuing a new job, so the API republishes the existing ready jobs' fix sections afterwards. Publication is keyed by candidate marker; a duplicated fix section means the marker changed, not that it ran twice.
 
 ## Residual report
 
-A developer applies a fix with GitHub's "Commit suggestion" button. GitHub co-authors the resulting commit to the app, the push webhook recognises that trailer and records an `observed_apply` action, and the applied commit is analysed afresh. Once that analysis finishes, the API publishes one report comment per observed apply and updates it in place on retry. The same text is used verbatim as the verification check summary. It states who applied the fix and in which commit, lists the applied fixes, then the remaining open findings grouped by file and ordered by severity, then the findings that were not repaired automatically with the reason for each, and ends with "Merging stays a human action on GitHub.".
+A developer applies a fix with GitHub's **Commit suggestion** button. GitHub co-authors the commit to the app, the push webhook recognizes that trailer and records an `observed_apply` action, and the commit is analysed afresh. When that analysis finishes, the API publishes one report comment per observed apply (updated in place on retry). The same text is the verification check summary: who applied the fix and in which commit, the applied fixes, the remaining open findings by file and severity, the findings not repaired automatically with the reason for each, and the line "Merging stays a human action on GitHub."
 
-Informational findings in test code are listed separately and do not count toward the blocking total, and the check is green only when no blocking finding remains in the pull request's changed files.
+Informational findings in test code are listed separately and do not count toward the blocking total. The check is green only when no blocking finding remains in the pull request's changed files.
 
-If the report is missing, check that the action reached `completed`; `publishResidualComment` refuses with `action_not_completed` in every earlier state. The reconciler also sweeps for pending residual comments, so a transient GitHub failure resolves without intervention. If the report's remaining count disagrees with the inline finding comments on the same head, trust the inline comments and the database over the count, and record the discrepancy: one such case is on record in the ledger for test-only PR 127.
+If the report is missing, check that the action reached `completed`; `publishResidualComment` refuses with `action_not_completed` in every earlier state. The reconciler also sweeps for pending residual comments, so a transient GitHub failure resolves without intervention. If the report's remaining count disagrees with the inline finding comments on the same head, trust the inline comments and the database, and record the discrepancy.
+
+## Ambiguous GitHub write
+
+1. Leave the action in `reconciling`. Do not retry a comment or check-run publication by hand or by replaying the outbox event. No operation writes repository code; the App has no contents write permission.
+2. Preserve the action ID, manifest digest, expected head and base, and the adapter operation ID. Read the comment or check run back by its marker or external ID.
+3. Record only `applied`, `not_applied`, or `unresolved`. `unresolved` blocks the action; it is not permission to regenerate a patch.
+4. If any action appears to have bypassed the exact-head or manifest checks, set `REMEDIATION_ENABLED=false`. Preserve audit and GitHub response evidence before changing flags.
 
 ## Sandbox or verification failure
 
-1. Treat broker transport, invalid MAC, timeout, missing dependencies, network-policy failure, or an incomplete check as `inconclusive`, never passed.
-2. Set or keep both attestation gates false if a runner reaches DNS, metadata, the Kubernetes API, private networks, or the internet, or if process limits, ephemeral storage, or log rotation cannot be demonstrated. Disable generation while investigating.
-3. Verify the runner uses `runtimeClassName: gvisor`, `sandbox-no-access`, no token mount, bounded `emptyDir`, and an allowlisted digest. Check the broker Job/Secret labels (`app=mitig8it-sandbox`, `execution=<digest-prefix>`) and delete only the exact orphan resources after evidence is retained.
-4. Do not add a broad egress rule or Docker socket/host mount to make a fixture pass. Missing dependencies are unsupported until a reviewed, pinned runner image contains them.
+1. Treat broker transport errors, an invalid MAC, a timeout, missing dependencies, a network-policy failure, or an incomplete check as `inconclusive`, never passed.
+2. Keep both attestation gates `false`, and disable generation while investigating, if a runner reaches DNS, metadata, the Kubernetes API, private networks, or the internet, or if process, ephemeral-storage, or log limits cannot be demonstrated.
+3. Check that the runner uses `runtimeClassName: gvisor`, the `sandbox-no-access` service account, no token mount, a bounded `emptyDir`, and an allowlisted digest. Find broker Jobs and Secrets by their labels (`app=mitig8it-sandbox`, `execution=<digest-prefix>`) and delete only the exact orphans, after evidence is kept.
+4. Do not add a broad egress rule or a Docker socket or host mount to make a fixture pass. Missing dependencies stay unsupported until a reviewed, pinned runner image contains them.
 
 ## Expired worker lease
 
-1. Stop duplicate workers first; an expired worker must not publish results or issue a GitHub mutation.
-2. Inspect the job state version/fencing token, outbox status, and attempt record. Resume only through the control-plane compare-and-swap claim path.
-3. Reconcile any in-flight external action before reclaiming it. A task delivery or HTTP timeout does not prove the external operation failed.
-4. `mitig8it_remediation_lease_reclaims_total` is incremented by the reconciler's lease sweep. Cross-check it against the job's fencing token history in the audit log before trusting a count. A single reclaim is normal recovery, which is why `Mitig8itRemediationLeaseReclaim` now needs more than three reclaims inside thirty minutes before it fires.
+1. Stop duplicate workers first. An expired worker must not publish results or write to GitHub.
+2. Inspect the job's state version and fencing token, outbox status, and attempt record. Resume only through the control plane's compare-and-swap claim path.
+3. Reconcile any in-flight external action before reclaiming it. A delivery or HTTP timeout does not prove the external operation failed.
+4. The reconciler's lease sweep increments `mitig8it_remediation_lease_reclaims_total`. Cross-check it against the job's fencing token history in the audit log. One reclaim is normal recovery.
 
-## Alert rules
+## Metrics and alerts
 
-Nothing collects metrics in production on AWS. The counters below are defined and exposed on each
-service's secret-gated `/metrics` route, but nothing scrapes them, so no alert can fire.
-[runbooks/observability.md](observability.md) describes what exists.
+Nothing collects metrics in production. The API defines and exposes the remediation counters on its secret-gated `/metrics` route, but nothing scrapes them, so no alert can fire. [observability.md](observability.md) describes what exists.
 
-The rules file `infrastructure/remediation/grafana/alerts/remediation-rules.yaml` now holds one remediation rule: `Mitig8itRemediationLeaseReclaim`, a warning. The six rules that queried metric names nothing emitted have been deleted rather than left to read as no data forever, and the remediation-internal rules that nobody was paged for went with them. The paging rules that remain are about reviews, not remediation, and are documented in the observability runbook.
+`infrastructure/remediation/grafana/alerts/remediation-rules.yaml` holds one remediation rule, `Mitig8itRemediationLeaseReclaim` (warning, more than three reclaims in 30 minutes). Once metrics are collected, `mitig8it_remediation_jobs_terminal_total{state=...}` answers "how many repairs failed today". The job and action tables and the audit log stay the authority for anything a counter cannot settle. There is no queue-age or reconciliation-age metric; measure both from the job and action tables.
 
-The rules need a Prometheus-compatible source before they can evaluate anything.
-
-Remediation health that no longer has an alert would still be visible in the metrics once they are collected. `mitig8it_remediation_jobs_terminal_total{state=...}` is the count that answers "how many repairs failed today", and the job and action tables and the audit log remain the authority for anything a counter cannot settle.
-
-## Queue, scheduler, and telemetry incidents
-
-Cloud Tasks and Scheduler definitions are staging-only until the control plane owns enqueue/dispatch/reconciliation endpoints and validates OIDC identity. If those endpoints are unavailable, keep the Terraform queue/scheduler unapplied rather than falling back to unauthenticated HTTP or an in-process timer.
-
-For telemetry, inspect the collector's upstream endpoint and redaction processor. Missing telemetry must not crash a job, but audit persistence failure blocks mutation. Never put source, prompts, patches, tokens, or arbitrary tool output into metric labels or logs.
+For telemetry problems, check the collector's upstream endpoint and redaction processor. Missing telemetry must not stop a job, but an audit persistence failure blocks every write. Never put source, prompts, patches, tokens, or tool output into metric labels or logs.
 
 ## Provider outage
 
-1. Confirm the failure is upstream before changing flags: generation stage attempts fail or time out while snapshotting and retrieval succeed, and the repair service logs provider transport or HTTP status errors rather than schema or policy rejections.
-2. Leave `REMEDIATION_PUBLISH_ENABLED` unchanged. A provider outage does not invalidate candidates that are already verified, and disabling publication hides fixes a developer could still apply on GitHub.
-3. Set `REMEDIATION_GENERATE_ENABLED=false` when the error rate is sustained. Queued jobs then drain into a terminal `unsupported` or `inconclusive` state instead of consuming the spend ceiling on retries.
-4. Check reserved against settled spend. Every attempt charges a worst case reservation before the call, so an outage that loses responses leaves reservations that reconciliation must release. Unsettled reservations reduce the effective budget of the next job until they are cleared.
-5. A provider error is never a verification result. Confirm no job moved to `ready` during the outage window, and that partially completed trajectories resumed from their last checkpoint rather than restarting with a fresh budget.
-6. Restore generation only after the provider's error rate recovers and the reservation drift returns to zero.
+1. Confirm the failure is upstream: generation attempts fail or time out while snapshotting and retrieval succeed, and the repair service logs provider transport or HTTP status errors rather than schema or policy rejections.
+2. Leave `REMEDIATION_PUBLISH_ENABLED` alone. An outage does not invalidate candidates already verified.
+3. Set `REMEDIATION_GENERATE_ENABLED=false` if the error rate stays high. Queued jobs then end as `unsupported` or `inconclusive` instead of spending the budget on retries.
+4. Check reserved against settled spend in `budget_reservation`. Every provider call reserves a worst case first, so an outage that loses responses leaves reservations the reconciler must release, and they reduce the next job's budget until it does.
+5. A provider error is never a verification result. Confirm no job moved to `ready` during the outage, and that interrupted runs resumed from their last checkpoint rather than restarting with a fresh budget.
+6. Restore generation only after the provider recovers and the reservation drift is back to zero.
 
 ## Database saturation
 
-1. Identify the exhausted resource before restarting anything: connection slots, transaction age, lock waits, or disk. The connection budget is global, so service instance count multiplied by per instance pool maximum, plus migration, admin, and reconciler reserves, must stay under database capacity.
-2. Reduce demand at the edge. Set `REMEDIATION_GENERATE_ENABLED=false` and lower worker replicas. Do not raise pool maximums to clear a backlog; that moves the failure from the API into the database.
-3. Do not restart the worker fleet to clear stuck jobs. A worker holding an expiring lease must be allowed to expire or to release the lease through the compare and swap claim path, otherwise two workers may publish results for one job.
-4. Audit persistence failure blocks mutation by design. If audit writes fail, publication must stay blocked even when the rest of the database recovers.
+1. Identify the exhausted resource before restarting anything: connection slots, transaction age, lock waits, or disk.
+2. Reduce demand: set `REMEDIATION_GENERATE_ENABLED=false` and run fewer workers. Do not raise pool sizes to clear a backlog; that moves the failure into the database.
+3. Do not restart workers to clear stuck jobs. Let an expiring lease expire or be released through the compare-and-swap path, or two workers may publish results for one job.
+4. If audit writes fail, publication must stay blocked even after the rest of the database recovers.
 5. After recovery, confirm the outbox drains, no action is stuck in `reconciling`, and no lease is held by a worker that no longer exists.
 
 ## Queue backlog
 
-1. Separate a backlog from a stall. A backlog has jobs progressing slowly with queue age rising; a stall has no stage transitions at all, which points to workers, leases, or the database rather than to load.
-2. Check admission control inputs: queue age, provider token and rate limits, GitHub installation limits, database capacity, and sandbox capacity. Backpressure should return a queued or limited state to callers rather than allowing unbounded retries.
-3. Scale the worker deployment before touching per installation concurrency. Concurrency caps of two generation jobs per installation, one active writer per pull request, and ten outstanding requests per repository exist to stop one tenant occupying the queue, and lowering fairness to clear a backlog transfers the delay to other tenants.
-4. Cancel superseded work rather than letting it run. Jobs whose pull request head has moved cannot produce an appliable candidate and will be rejected at write time anyway.
-5. `mitig8it_remediation_queue_age_seconds` is specified but not yet emitted. Until it exists, measure queue age from the job table rather than from dashboards.
+1. Separate a backlog from a stall. In a backlog, jobs progress slowly and queue age rises; in a stall, no stage transitions happen at all, which points to workers, leases, or the database.
+2. Check provider rate limits, GitHub installation limits, database capacity, and sandbox capacity.
+3. Add workers before changing per-installation limits; lowering fairness only moves the delay to other tenants.
+4. Cancel superseded work. A job whose pull request head has moved cannot produce a usable candidate.
 
 ## Revoked installation
 
-1. Treat a revoked or suspended GitHub App installation as an immediate write stop for that installation. Queued comment and check-run publications must fail closed with a permission error, not retry.
-2. Flags and permissions are checked at execution time, immediately before each external write. A candidate generated while the installation was authorized carries no authority once it is revoked.
-3. Reconcile any in flight publication before marking the action failed. A revoked token does not prove the earlier comment or check run did not land; read it back by its marker or external id before writing again.
-4. Delete or expire cached snapshots, retrieval indexes, and artifacts scoped to that installation according to the retention policy. Do not retain repository content after access is withdrawn.
-5. Re-enabling requires a fresh installation authorization. Do not reuse a stored token, and do not resume a job that was generated under the previous authorization; regenerate it from the current head.
+1. Treat a revoked or suspended GitHub App installation as an immediate write stop for that installation. Queued publications must fail closed, not retry.
+2. Flags and permissions are checked immediately before each GitHub write. A candidate generated while the installation was authorized carries no authority once it is revoked.
+3. Before marking a publication failed, read the comment or check run back by its marker or external ID; a revoked token does not prove it did not land.
+4. Delete or expire snapshots and artifacts for that installation under the retention policy. Do not keep repository content after access is withdrawn.
+5. Re-enabling needs a fresh installation authorization. Do not reuse a stored token or resume a job generated under the old one; regenerate from the current head.
 
 ## Model or prompt regression
 
-1. Confirm the regression is the model or the prompt, not the fixture set or a policy change. Compare verified repair precision, abstention, and regression rate for the affected cohort against the previous versioned release on the same suite and manifest version.
-2. Pin the last known good versions. Set `REPAIR_LLM_MODEL` to the previously evaluated model identifier, and pin the recipe, prompt, retrieval ranking, tool schema, and verification policy versions to the release that last passed the gate. The request's `versions.repair_model` must match `REPAIR_LLM_MODEL`, so a mismatch fails closed instead of silently falling back.
-3. Disable the affected cohort rather than the whole feature where the regression is scoped to one rule family, model cohort, or tenant. Where scope is unclear, set `REMEDIATION_GENERATE_ENABLED=false` for the cohort and leave already verified candidates alone.
-4. Do not lower an evaluation gate to restore throughput. A failing release suite blocks promotion by design.
-5. Record the regression as a permanent minimized fixture where data policy permits, then require a full sealed release suite run before the new version is promoted again.
-6. Fixes a developer applied before the regression was detected are not reverted automatically. Prepare a reviewed revert patch if any applied commit is implicated, and remember that a flag cannot undo a commit a developer already pushed.
+1. Confirm it is the model or prompt, not the fixtures or a policy change: compare verified repair precision, abstention, and regression rate against the previous release on the same suite and manifest.
+2. Pin the last known good versions: set `REPAIR_LLM_MODEL` to the previously evaluated model and pin the prompt, tool schema, and policy versions. The request's `versions.repair_model` must match `REPAIR_LLM_MODEL`, so a mismatch fails closed.
+3. Where the regression is limited to one family, narrow `REMEDIATION_ALLOWED_RULE_FAMILIES_JSON` instead of turning the feature off. Leave verified candidates alone.
+4. Do not lower an evaluation gate to restore throughput.
+5. Add the case as a fixture where data policy allows, and require a full release suite run before promoting a new version.
+6. Fixes a developer already applied are not reverted automatically. Prepare a reviewed revert if an applied commit is implicated.
 
-## Restore reconciliation after a database restore
+## Reconciliation after a database restore
 
-1. Keep every write flag off while the restore is in progress. A restored snapshot is older than the GitHub history it describes, so it cannot prove which comments and check runs were already published.
-2. Bring the database up with workers stopped. Starting workers against a restored snapshot risks replaying outbox rows whose external effect already landed.
-3. Enumerate every action that was not terminal in the snapshot, plus every action created after the snapshot timestamp that the audit trail or GitHub history shows. For each one, compare the expected head, manifest digest, and adapter operation identifier against the remote branch history.
-4. Record the outcome as `applied`, `not_applied`, or `unresolved`. `unresolved` blocks the action and pages the owner. It is not permission to regenerate a patch.
-5. Only after every action reaches a recorded outcome, restart workers, then re-enable generation, then publication, in that order.
-6. Confirm fencing tokens and lease state are consistent before the first worker starts. A restored fencing token that is lower than one already observed by GitHub allows a stale writer to act.
-7. `mitig8it_remediation_reconciliation_age_seconds` is specified but not yet emitted, so track reconciliation age from the action table during the drill.
+1. Keep every write flag off during the restore. A restored snapshot is older than the GitHub history it describes.
+2. Bring the database up with workers stopped, so no outbox row whose effect already landed is replayed.
+3. List every action that was not terminal in the snapshot, plus every action created after the snapshot time that the audit trail or GitHub shows. For each, compare the expected head, manifest digest, and adapter operation ID against GitHub.
+4. Record each as `applied`, `not_applied`, or `unresolved`. `unresolved` blocks the action and is not permission to regenerate.
+5. Only when every action has an outcome: restart workers, then re-enable generation, then publication, in that order.
+6. Before the first worker starts, confirm fencing tokens and leases are consistent. A restored fencing token lower than one GitHub already saw lets a stale writer act.
 
 ## Single-instance development mode
 
-This mode ran on the retired GCP deployment, one instance per service, no separate worker and no
-separate broker, so the feature could be enabled on a repository the operator owns, in
-development-verification mode. It is not a production configuration and produces no release
-evidence. It does not run on AWS: the production compose file sets `DEPLOY_ENVIRONMENT=production`,
-and the repair service refuses `SANDBOX_DRIVER=local` there. The settings below are kept as the
-reference for running it outside production.
+This mode runs one instance per service, with no separate worker and no separate broker, against repositories the operator owns. It produces `development_unverified` results only and is not release evidence. It cannot run on the AWS host (the local driver is refused under `DEPLOY_ENVIRONMENT=production`), and publication stays closed while `quality-release.json` is unverified, so fixes are visible in the panel but are not posted to GitHub.
 
 API service:
 
@@ -181,43 +162,30 @@ API service:
 REMEDIATION_ENABLED=true
 REMEDIATION_GENERATE_ENABLED=true
 REMEDIATION_PUBLISH_ENABLED=true
-REMEDIATION_ALLOW_DEVELOPMENT_VERIFICATION=true # required: the only level this stack produces
+REMEDIATION_ALLOW_DEVELOPMENT_VERIFICATION=true # required: the only executed level this stack produces
 REMEDIATION_DISPATCH_MODE=inprocess
-REMEDIATION_WORKER_INPROCESS=true               # runs the control-plane worker in the API process
+REMEDIATION_WORKER_INPROCESS=true               # control-plane loop inside the API process
 REMEDIATION_SERVICE_URL=http://remediation:8002
 REMEDIATION_SERVICE_INTERNAL_SECRET=...
-REMEDIATION_SANDBOX_IMAGE_DIGEST=...            # policy input; unused by the local driver
-REMEDIATION_VERIFICATION_CHECKS_JSON=[...]
-REMEDIATION_ALLOWED_RULE_FAMILIES_JSON=[...]
-
-An explicit list is the operator's choice and is honoured as written, including a narrower
-one. It is also how a new family reaches production switched off: a list written before the
-family existed excludes it, and the only symptom is a `No automatic fix: the repair family is
-disabled by policy` line on the pull request. The API logs every family it ships that the
-policy leaves out once at start-up, and `capabilities.rule_families_excluded_by_policy`
-reports the same set, so check that after deploying a release that adds one.
+REMEDIATION_SANDBOX_IMAGE_DIGEST=...            # required by policy; unused by the local driver
 REMEDIATION_INPUT_USD_PER_MILLION_TOKENS=...
 REMEDIATION_OUTPUT_USD_PER_MILLION_TOKENS=...
-REMEDIATION_POLICY_VERSION=...                  # optional
+REMEDIATION_ALLOWED_RULE_FAMILIES_JSON=[...]    # optional; default is every family
 REMEDIATION_WORKER_POLL_MS=5000                 # optional, minimum 1000
 REMEDIATION_RECONCILE_INTERVAL_MS=60000         # optional, minimum 1000
 ```
 
-`REMEDIATION_WORKER_INPROCESS` is the API's own switch and does not read
-`REMEDIATION_WORKER_ENABLED`, which still guards the standalone `node src/workers/index.js`
-process. The in-process loop stops on SIGTERM with the rest of the API shutdown.
+`REMEDIATION_WORKER_INPROCESS` is the API's own switch and does not read `REMEDIATION_WORKER_ENABLED`, which guards only the standalone `node src/workers/index.js` process. The in-process loop stops on SIGTERM with the API.
 
 Repair service:
 
 ```text
 REMEDIATION_SERVICE_INTERNAL_SECRET=...         # the same value the API sends
 REMEDIATION_EXECUTION_BACKEND=local
-REMEDIATION_LOCAL_STATE_DIR=/tmp/remediation
-REMEDIATION_WORKER_INPROCESS=true               # runs the durable worker loop in the API process
-REMEDIATION_WORKER_POLL_SECONDS=2               # optional
+REMEDIATION_LOCAL_STATE_DIR=/var/lib/remediation
+REMEDIATION_WORKER_INPROCESS=true               # durable worker loop inside the service process
 SANDBOX_BROKER_MODE=inprocess                   # no separate broker service
 SANDBOX_DRIVER=local
-SANDBOX_LOCAL_WORKSPACE_ROOT=/tmp/sandbox       # optional
 SANDBOX_NETWORK_POLICY_ATTESTED=false           # must stay false
 SANDBOX_NODE_LIMITS_ATTESTED=false              # must stay false
 REPAIR_LLM_BASE_URL=...
@@ -225,52 +193,30 @@ REPAIR_LLM_API_KEY=...
 REPAIR_LLM_MODEL=...                            # must equal the request's versions.repair_model
 ```
 
-`SANDBOX_BROKER_URL`, `SANDBOX_BROKER_TOKEN`, `SANDBOX_BROKER_ATTESTATION_SECRET`, and
-`SANDBOX_BROKER_ATTESTATION_KEY_ID` are not read while `SANDBOX_BROKER_MODE=inprocess`. The
-repair image carries a pinned Node 20 LTS runtime because the local driver runs the repository's
-own checks (`node tests/verify.js`, `node --check`) as subprocesses in the service container.
-
-Authentication: the API sends the shared internal secret as both `x-internal-secret` and an
-`Authorization` bearer, and the repair service accepts either. On the compose network the repair
-service publishes no port, so only other containers on the host can reach it.
-
-What a developer sees on a pull request in this mode:
-
-| Step | What appears |
-| --- | --- |
-| Finding view | An amber warning on each candidate: "Verification level: development unverified. This fix was not verified in an isolated sandbox.", with the driver's limitations listed beside it. |
-| Generate | Generation is automatic: a job is queued as soon as the head's analysis is published, and the verified fixes appear under the findings on GitHub. The panel's "Generate fixes" button is the manual path for a head whose automatic job did not run or failed. |
-| Apply | Fixes are grouped by file and, within a file, by finding. The panel shows each recommended fix and its evidence; it offers no apply button, because the App holds no write access to repository contents. Applying happens on GitHub, with the "Commit suggestion" button under the suggestion block the app published beneath the finding comment, which commits under the developer's identity. |
-| After apply | The push webhook sees the applied commit, recognises the app's co-author trailer and records an `observed_apply` action. The remaining fixes of that generation are marked stale (the head moved) and shown greyed; "Regenerate remaining fixes" starts a new generation on the new head once its analysis completes. A fresh analysis runs on the applied commit, the app's verification check is published, and one residual report comment per observed apply (updated in place) lists what was applied and what remains open by file and severity, including findings that were not repaired and why. The check is green only when no open finding of any severity remains in the pull request's changed files; informational test-code findings are listed but do not fail it. Merging stays a human action on GitHub. |
+The `SANDBOX_BROKER_*` connection settings are not read while `SANDBOX_BROKER_MODE=inprocess`. The repair image carries a pinned Node 22 runtime because the local driver runs checks (`node --check`, the generated tests) as subprocesses in the service container. The API sends the internal secret as both `x-internal-secret` and an `Authorization` bearer, and the service accepts either.
 
 Limits of this mode:
 
-- Every result is `development_unverified`. It is a pipeline integrity signal, not repair quality
-  and not release evidence.
-- No isolation. Repository checks run as ordinary subprocesses in the repair container: no gVisor,
-  no NetworkPolicy, no read-only root, no resource limits beyond a wall-clock timeout.
-- One instance and one concurrent request per service. The execution store is a SQLite
-  file under `REMEDIATION_LOCAL_STATE_DIR` and does not survive losing that storage.
-- Owned test repositories only. Do not enable it on a repository whose contents the operator does
-  not control, because the repository's own commands execute inside the service container.
+- Every executed result is `development_unverified`: a pipeline integrity signal, not repair quality.
+- No isolation. Checks run as ordinary subprocesses in the repair container, with no gVisor, no NetworkPolicy, no read-only root, and no resource limit beyond a wall-clock timeout.
+- One instance. The execution store is a SQLite file under `REMEDIATION_LOCAL_STATE_DIR` and is lost with that storage.
+- Owned repositories only. The generated tests load repository code inside the service container.
 
 ## Local development stack
 
-`docker-compose.yml` runs the remediation services locally: `remediation-service` on 8002, `remediation-worker` running `python -m src.worker`, `sandbox-broker` on 8003, `api-worker` running `node src/workers/index.js`, and `otel-collector` configured by `infrastructure/remediation/otel/collector-dev.yaml`.
+The root `docker-compose.yml` runs `remediation-service` on 8002, `remediation-worker` (`python -m src.worker`), `sandbox-broker` on 8003, `api-worker` (`node src/workers/index.js`), and `otel-collector` with `infrastructure/remediation/otel/collector-dev.yaml`.
 
 ```sh
 docker compose build remediation-service remediation-worker sandbox-broker
 docker compose up api-service api-worker remediation-service remediation-worker sandbox-broker otel-collector
 ```
 
-The compose defaults set `REMEDIATION_GENERATE_ENABLED=true` and leave publish false. `REMEDIATION_ENABLED`, the global kill switch, is false by default, so every capability stays off until a developer opts in explicitly. Provider settings `REPAIR_LLM_BASE_URL`, `REPAIR_LLM_API_KEY`, and `REPAIR_LLM_MODEL` are passed through from the host environment and are unset by default.
+The compose defaults set `REMEDIATION_GENERATE_ENABLED=true` and leave `REMEDIATION_ENABLED` and `REMEDIATION_PUBLISH_ENABLED` false, so every capability is off until a developer opts in through `.env`. The `REPAIR_LLM_*` provider settings pass through from the host environment and are unset by default.
 
-Limitations that make this stack unsuitable as evidence:
+This stack is not evidence of anything beyond pipeline integrity:
 
-- `REMEDIATION_EXECUTION_BACKEND=local` and `SANDBOX_DRIVER=local` mean there is no Kubernetes Job, no gVisor runtime class, no NetworkPolicy, and no node level process, storage, or log limits. Every result is `development_unverified`.
-- `SANDBOX_NETWORK_POLICY_ATTESTED` and `SANDBOX_NODE_LIMITS_ATTESTED` are false and must stay false. Nothing this stack reports can justify setting either to true.
-- The broker speaks plain HTTP. The deployed broker terminates TLS itself and is never reachable without it, so the local setup does not exercise the transport the deployment depends on.
-- There is no CMEK artifact bucket, no Cloud Tasks transport, and no upstream telemetry backend. The collector prints redacted telemetry to stdout and keeps nothing.
-- The repair service image creates `/var/lib/remediation` owned by uid 65532 at build time, so a fresh `remediation_data` named volume inherits that ownership. A bind mount from the host must be writable by uid 65532.
-
-Promotion out of development still requires the staging evidence listed under the preconditions at the top of this runbook.
+- The `local` backend and `local` driver mean no Kubernetes Job, no gVisor, no NetworkPolicy, and no node limits. Every executed result is `development_unverified`.
+- Both attestation gates are `false` and must stay `false`. Nothing this stack reports justifies setting either.
+- The broker speaks plain HTTP, so the stack does not exercise the TLS transport a real deployment needs.
+- There is no artifact bucket and no upstream telemetry backend. The collector prints redacted telemetry to stdout.
+- The repair image creates `/var/lib/remediation` owned by uid 65532, so a fresh `remediation_data` volume inherits that ownership. A host bind mount must be writable by uid 65532.

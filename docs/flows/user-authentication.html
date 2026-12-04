@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>User Authentication (GitHub OAuth) &middot; Mitig8it</title>
+<title>User Authentication (GitHub OAuth) &middot; mitig8it</title>
 <style>
   :root {
     --bg: #ffffff;
@@ -75,7 +75,9 @@
   <p class="meta">Service: <code>api-service</code> &middot; Files: <code>routes/auth.js</code>, <code>middleware/auth.js</code>, <code>services/githubUserAuth.js</code>, <code>utils/encryption.js</code></p>
 
   <p>
-    Mitig8it authenticates dashboard users with the GitHub OAuth authorization-code flow.
+    This page describes how mitig8it signs dashboard users in with GitHub OAuth, step by step, for
+    contributors who change the auth code or debug a failed sign-in.
+    mitig8it uses the GitHub OAuth authorization-code flow.
     GitHub performs the actual user authentication (credentials and 2FA); <code>api-service</code>
     exchanges the resulting authorization code for a GitHub access token, reads the user's
     identity, stores the tokens encrypted, and issues its own session JWT.
@@ -116,8 +118,8 @@
         <td>B &rarr; API</td>
         <td><span class="mono">GET /auth/github</span></td>
         <td><span class="mono">api-service &middot; routes/auth.js</span></td>
-        <td>User clicks "Login with GitHub". The server builds a signed <code>state</code> value and returns a 302 redirect.</td>
-        <td>Top-level browser navigation, not an AJAX request; the browser must follow the redirect.</td>
+        <td>User clicks "Login with GitHub". The server builds a signed <code>state</code> value, stores it in the <code>__session</code> cookie for 10 minutes, and returns a 302 redirect.</td>
+        <td>Top-level browser navigation, not an AJAX request. Returns <code>500</code> if <code>GITHUB_CLIENT_ID</code> or <code>GITHUB_CLIENT_SECRET</code> is unset, and <code>400</code> in production if the request did not arrive over HTTPS. The cookie binds the flow to this browser.</td>
       </tr>
       <tr>
         <td class="num">2</td>
@@ -125,7 +127,7 @@
         <td><span class="mono">302 Location: github.com/login/oauth/authorize?client_id&amp;scope=read:user,user:email&amp;redirect_uri&amp;state</span></td>
         <td><span class="mono">api-service &middot; routes/auth.js &rarr; createOAuthState()</span></td>
         <td>The redirect hands the browser GitHub's authorize URL. Response body is empty.</td>
-        <td>Carries <code>client_id</code> (public) only, never the secret. <code>state</code> is an HMAC-SHA256 value signed with <code>JWT_SECRET</code>, used for CSRF protection. It is unrelated to the webhook signature.</td>
+        <td>Carries <code>client_id</code> (public) only, never the secret. <code>redirect_uri</code> is <code>GITHUB_CALLBACK_URL</code>, or <code>FRONTEND_URL</code> + <code>/auth/github/callback</code> when unset. <code>state</code> is an HMAC-SHA256 value signed with <code>JWT_SECRET</code> (falling back to <code>GITHUB_CLIENT_SECRET</code>), used for CSRF protection. <code>prompt=select_account</code> is added when the frontend asks for a GitHub account switch.</td>
       </tr>
       <tr>
         <td class="num">3</td>
@@ -141,7 +143,7 @@
         <td><span class="mono">302 Location: /auth/github/callback?code&amp;state</span></td>
         <td>GitHub (external)</td>
         <td>After the user authorizes, GitHub issues a single-use authorization <code>code</code> and redirects the browser back to the callback.</td>
-        <td>The browser makes the next request, not GitHub. The redirect carries a <code>code</code>, but no user identity yet.</td>
+        <td>The browser makes the next request, not GitHub. The redirect carries a <code>code</code>, but no user identity yet. In production the callback is <code>https://www.mitig8it.com/auth/github/callback</code>; CloudFront routes <code>/auth/*</code> to the API, so the cookie stays first-party.</td>
       </tr>
       <tr>
         <td class="num">5</td>
@@ -149,15 +151,15 @@
         <td><span class="mono">GET /auth/github/callback?code&amp;state</span></td>
         <td><span class="mono">api-service &middot; routes/auth.js</span></td>
         <td>The callback receives the <code>code</code> and <code>state</code>.</td>
-        <td>The <code>code</code> grants nothing on its own; it must be redeemed with the client secret.</td>
+        <td>The <code>code</code> grants nothing on its own; it must be redeemed with the client secret. A missing <code>code</code> redirects to <code>FRONTEND_URL/?error=no_oauth_code</code>.</td>
       </tr>
       <tr>
         <td class="num">6</td>
         <td>API (internal)</td>
         <td>n/a</td>
         <td><span class="mono">api-service &middot; routes/auth.js &rarr; isValidOAuthState()</span></td>
-        <td>Verify <code>state</code> before doing anything else: recompute the HMAC, compare with <code>timingSafeEqual</code>, and check the 10-minute TTL.</td>
-        <td>Runs before the code is redeemed. <code>timingSafeEqual</code> is a constant-time comparison, which prevents timing attacks against the signature.</td>
+        <td>Verify <code>state</code> before doing anything else: recompute the HMAC, compare with <code>timingSafeEqual</code>, check the 10-minute TTL, and require that it equals the <code>__session</code> cookie set in step 1. Then clear that cookie.</td>
+        <td>Runs before the code is redeemed. A failure redirects to <code>FRONTEND_URL/?error=invalid_state</code>. <code>timingSafeEqual</code> is a constant-time comparison, which prevents timing attacks against the signature.</td>
       </tr>
       <tr>
         <td class="num">7</td>
@@ -165,7 +167,7 @@
         <td><span class="mono">POST github.com/login/oauth/access_token</span> &middot; body <span class="mono">{client_id, client_secret, code}</span></td>
         <td><span class="mono">api-service &middot; routes/auth.js</span></td>
         <td>Back-channel exchange: redeem the <code>code</code> for an <code>access_token</code> (and <code>refresh_token</code> / <code>expires_in</code> when present).</td>
-        <td>The <code>client_secret</code> is used only here, server-to-server. The browser never sees it.</td>
+        <td>The <code>client_secret</code> is used only here, server-to-server. The browser never sees it. No <code>access_token</code> in the reply redirects to <code>FRONTEND_URL/?error=oauth_exchange_failed</code>.</td>
       </tr>
       <tr>
         <td class="num">8</td>
@@ -180,7 +182,7 @@
         <td>API &rarr; GH</td>
         <td><span class="mono">GET api.github.com/user/emails</span></td>
         <td><span class="mono">api-service &middot; routes/auth.js</span></td>
-        <td>Only if <code>/user</code> returns a null email (private): select the primary verified address. If that also fails, synthesize <code>id+login@users.noreply.github.com</code>.</td>
+        <td>Only if <code>/user</code> returns a null email (private): select the primary address, or the first one listed. If this call fails, synthesize <code>id+login@users.noreply.github.com</code>.</td>
         <td>Ensures the flow does not break when a user hides their email.</td>
       </tr>
       <tr>
@@ -194,18 +196,18 @@
       <tr>
         <td class="num">11</td>
         <td>API &rarr; B</td>
-        <td><span class="mono">Set-Cookie: __session=&lt;JWT&gt;</span> &middot; <span class="mono">302 &rarr; /dashboard</span></td>
+        <td><span class="mono">Set-Cookie: __session=&lt;JWT&gt;</span> &middot; <span class="mono">302 &rarr; FRONTEND_URL/dashboard</span></td>
         <td><span class="mono">api-service &middot; routes/auth.js</span></td>
         <td>Sign a session JWT <code>{user_id, github_id, github_username}</code> (<code>JWT_SECRET</code>, 7-day expiry) and set it as the <code>__session</code> cookie.</td>
-        <td>The session is the service's own JWT, not the GitHub token. The cookie is <code>httpOnly</code> and <code>secure</code>, so client-side JavaScript cannot read it and the GitHub token never reaches the browser.</td>
+        <td>The session is the service's own JWT, not the GitHub token. The cookie is <code>httpOnly</code>, so client-side JavaScript cannot read it, and the GitHub token never reaches the browser. Any error in steps 7 to 11 redirects to <code>FRONTEND_URL/?error=oauth_callback_failed</code>.</td>
       </tr>
       <tr>
         <td class="num">12</td>
         <td>B &rarr; API</td>
         <td>Any protected route &middot; <span class="mono">Cookie: __session</span></td>
         <td><span class="mono">api-service &middot; middleware/auth.js &rarr; authenticateToken</span></td>
-        <td>Each subsequent request is authenticated by verifying the JWT (<code>jwt.verify</code>) and attaching <code>req.user</code>.</td>
-        <td>Missing or invalid token returns <code>401</code>.</td>
+        <td>Each subsequent request is authenticated by verifying the JWT (<code>jwt.verify</code>) and attaching <code>req.user</code>. The middleware also accepts <code>Authorization: Bearer &lt;JWT&gt;</code>.</td>
+        <td>Missing or invalid token returns <code>401</code>. A <code>POST</code>, <code>PUT</code>, <code>PATCH</code> or <code>DELETE</code> that carries the cookie must also send <code>X-CSRF-Protection: 1</code> and, if it has an <code>Origin</code>, an allowed one (<code>app.js</code>); the frontend's Axios client adds the header.</td>
       </tr>
     </tbody>
   </table>
@@ -218,6 +220,7 @@
     <li><strong>State vs. webhook signature.</strong> Both use HMAC-SHA256, but they are separate mechanisms. The OAuth <code>state</code> is signed by <code>api-service</code> with <code>JWT_SECRET</code> for CSRF protection. The webhook signature is produced by GitHub with <code>GITHUB_WEBHOOK_SECRET</code> to prove payload integrity, and is verified in a different request.</li>
     <li><strong>Constant-time comparison.</strong> The <code>state</code> signature is compared with <code>crypto.timingSafeEqual</code> so the response time does not reveal how much of a guessed signature was correct.</li>
     <li><strong>Encryption at rest.</strong> Access and refresh tokens are encrypted with AES-256-GCM (random IV, authentication tag) using <code>ENCRYPTION_KEY</code> before being written to the database.</li>
+    <li><strong>Rate limit.</strong> <code>/auth/*</code> allows 20 requests per 15 minutes per client address (<code>app.js</code>).</li>
     <li><strong>Token refresh.</strong> <code>services/githubUserAuth.js</code> stores the refresh token (also encrypted) and exchanges it for a fresh access token via <code>refreshGithubAccessToken</code>, using a 60-second expiry leeway, so users are not forced to re-authenticate when a token expires.</li>
   </ul>
 
@@ -228,10 +231,12 @@
   <ul>
     <li><code>GITHUB_CLIENT_ID</code>, <code>GITHUB_CLIENT_SECRET</code>: OAuth application credentials.</li>
     <li><code>JWT_SECRET</code>: signs the session JWT and the OAuth <code>state</code>.</li>
-    <li><code>ENCRYPTION_KEY</code>: 32-byte key for AES-256-GCM token encryption.</li>
+    <li><code>ENCRYPTION_KEY</code>: 32-byte key (64 hex characters) for AES-256-GCM token encryption.</li>
+    <li><code>GITHUB_CALLBACK_URL</code>: the OAuth <code>redirect_uri</code>. Production sets it to <code>https://www.mitig8it.com/auth/github/callback</code> in <code>infrastructure/aws/host/docker-compose.yml</code>.</li>
+    <li><code>FRONTEND_URL</code>: where the callback sends the browser on success and on error.</li>
   </ul>
   <h3>Cookie</h3>
-  <p><code>__session</code>: the httpOnly, secure session JWT (7-day expiry).</p>
+  <p><code>__session</code>: holds the signed <code>state</code> for 10 minutes during sign-in, then the session JWT (7-day expiry). Always <code>httpOnly</code> and <code>Path=/</code>. In production, or when the request arrived over HTTPS, it is <code>Secure</code> with <code>SameSite=None</code>; otherwise (local HTTP) it is <code>SameSite=Lax</code> and not <code>Secure</code>.</p>
 
   <h2>Endpoints</h2>
   <div class="table-scroll">

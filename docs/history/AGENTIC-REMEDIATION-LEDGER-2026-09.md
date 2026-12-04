@@ -157,7 +157,7 @@ Resolved observation: the second residual report on test-only PR 127 said "Remai
 
 Resolved observation: test-only PR 135 published "Security analysis incomplete" with no findings and no fixes because one warning-level lexical error in one file made the tier 2 runner discard all 97 results from all 12 files. The scanner's errors are now classified, a per-file parse problem or resource ceiling is reported as an `analysis_limitations` entry on the run and stated in the check summary and the review comment, and only an unattributable error-level failure still fails the scan closed.
 
-Every decision about a finding, in the workspace or on GitHub, is now appended to `finding_outcomes` and rolled up daily into the apply, dismiss and residual rates described in [finding outcomes](finding-outcomes.md); the rates are exported and shown, but no live installation has yet produced enough of them to read.
+Every decision about a finding, in the workspace or on GitHub, is now appended to `finding_outcomes` and rolled up daily into the apply, dismiss and residual rates described in [finding outcomes](../architecture/finding-outcomes.md); the rates are exported and shown, but no live installation has yet produced enough of them to read.
 
 A third sandbox driver, `SANDBOX_DRIVER=cloud_run_job`, now runs each half of each check pair in its own Cloud Run job container under a separate unprivileged user and reports `isolated_job` evidence only when the task's own probes measured the metadata server, a public address, and DNS as unreachable; it is off by default, nothing has been applied to a project, and `docs/runbooks/sandbox-cloud-run-job.md` stated what it still could not guarantee (that runbook was removed on 2026-12-04, see below).
 
@@ -206,4 +206,4 @@ The first category whose repair cannot be proven by running anything now exists:
 
 That level now exists, so the family is on rather than refused with `static_assertion_verification_unavailable`. A finding whose repair no test could drive reaches a reviewer at a level named for what it is: `static_assertion`, where nothing is executed, the rule that flagged the line is re-run over the original and the patched file, and a candidate is accepted only when all five clauses of [repair-v1.md](../../services/remediation-service/contracts/repair-v1.md) hold. On the vulnerable corpus that is 9 of the 54 findings with a patch and no proof, taking the corpus from 8 verified fixes to 17 ([static-assertion-2026-09.md](../validation/static-assertion-2026-09.md)).
 
-Full specification: [implementation plan](agentic-remediation-implementation-plan.md).
+Full specification: [implementation plan](AGENTIC-REMEDIATION-PLAN-2026-09-15.md).

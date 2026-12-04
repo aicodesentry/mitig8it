@@ -1,7 +1,11 @@
 # mitig8it on AWS (Terraform)
 
-One EC2 host (t3.small, Amazon Linux 2023) runs the four backend services with
-docker compose behind Caddy. The frontend is a private S3 bucket behind
+This directory holds the Terraform for mitig8it's production infrastructure. This page covers
+what it creates and how to apply it. The full deployment guide, including the release workflow
+and secrets, is [docs/deployment/aws.md](../../../docs/deployment/aws.md).
+
+One EC2 host (t3.small, Amazon Linux 2023) runs the api, github and analysis services with
+docker compose behind Caddy. The remediation image is built but not started. The frontend is a private S3 bucket behind
 CloudFront. Postgres stays on Neon. Region `us-east-2`, account `219244752688`.
 
 What this creates: 4 ECR repositories, the deploy and frontend buckets, the
@@ -9,9 +13,10 @@ CloudFront distribution, the EC2 host with an Elastic IP and a security group
 (80 and 443 only, no SSH), the host role, the `/mitig8it/prod` log group, the
 GitHub OIDC provider and the `mitig8it-github-deploy` role.
 
-What it does not create: SSM parameter values under
-`/mitig8it/prod/{api,github,analysis,remediation}/`. Put those in yourself as
-SecureString. Terraform only grants the host read access.
+What it does not create: the SSM parameter values under
+`/mitig8it/prod/{api,github,analysis,remediation}/`. Create them with
+`bash infrastructure/aws/set-secrets.sh`. Terraform only grants the host read access.
+(The `/mitig8it/prod/caddy/ORIGIN_VERIFY_SECRET` parameter is the exception: Terraform creates it.)
 
 ## 1. Bootstrap the state bucket (once)
 
@@ -33,6 +38,9 @@ Terraform 1.10 or newer is required.
 
 ## 2. Plan and apply
 
+On a fresh account, create the CloudFront certificate first and add its DNS validation record,
+as described in [aws.md](../../../docs/deployment/aws.md#one-time-setup). Then:
+
 ```bash
 cd infrastructure/aws/terraform
 cp terraform.tfvars.example terraform.tfvars   # optional, defaults match
@@ -46,7 +54,7 @@ provider, set `create_github_oidc_provider = false`.
 
 ## 3. After apply
 
-- Load the SSM parameters (SecureString) for each service.
+- Load the SSM parameters with `bash infrastructure/aws/set-secrets.sh`.
 - Put `github_deploy_role_arn`, `instance_id`, `deploy_bucket`,
   `frontend_bucket` and `cloudfront_distribution_id` into the GitHub
   repository variables the deploy workflow reads.

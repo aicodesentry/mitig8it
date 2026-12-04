@@ -1,157 +1,162 @@
-# Architecture Overview
+# Architecture overview
 
-Mitig8it is a multi-service GitHub App system. The active runtime path is:
+This page describes how mitig8it is built: the services, how a pull request moves through them,
+how they talk to each other, where data lives, and the known limitations. It is the starting point
+for contributors and operators. Each service has its own page under [docs/services/](../services/),
+and the remediation service is documented in its
+[README](../../services/remediation-service/README.md).
+
+## What it does
+
+mitig8it is a GitHub App that reviews pull requests for security issues. It receives webhooks,
+analyzes the changed files with a three-tier detection pipeline, stores findings in PostgreSQL,
+and posts inline comments and a check run back to GitHub. The same pipeline also ships as a
+[GitHub Action](../../action/README.md) that runs in the user's own runner and stores nothing.
+
+The App can also generate fixes (remediation): it writes a patch, proves it with a regression test
+that fails on the original code and passes on the patched code, and posts the fix as a suggestion
+under the finding. Remediation is off in production. The App never commits or merges: applying a
+fix is a human clicking GitHub's **Commit suggestion** button.
 
 ```mermaid
 flowchart LR
-  GitHub[GitHub App] --> API[API Service]
-  UI[Frontend] --> API
+  GitHub[GitHub] -- webhooks --> API[API service]
+  UI[Frontend] -- HTTPS --> API
   API --> DB[(PostgreSQL)]
-  API --> GH[GitHub Service]
-  API --> Analysis[Analysis Service]
-  API --> Repair[Remediation Service]
-  Repair --> Broker[Sandbox Broker]
-  GH --> GitHub
-  Prom[Prometheus] --> API
-  Prom --> GH
-  Prom --> Analysis
+  API -- gRPC --> GH[GitHub service]
+  API -- gRPC --> Analysis[Analysis service]
+  API -. HTTP, opt-in .-> Repair[Remediation service]
+  Repair -.-> Broker[Sandbox broker]
+  GH -- REST --> GitHub
 ```
 
-The remediation path is on by capability, not by default. The API calls the repair service with a snapshot the GitHub service fetched at an exact commit; the repair service proposes patches and never touches GitHub. Every GitHub write, including a fix a developer applies, goes through the GitHub service.
+## Components
 
-The repository still uses the `codesentry` namespace in database names, metrics, and package metadata.
+| Component | Path | Local address | Role |
+| --- | --- | --- | --- |
+| Frontend | `frontend/` | `localhost:5173` | React and Vite dashboard: onboarding, repositories, pull request reports, findings, suppressions. |
+| API service | `services/api-service/` | `localhost:3000` | Control plane: sign-in, GitHub OAuth, webhook ingest, persistence, analysis orchestration, remediation policy, dashboard REST API, migrations. |
+| API worker | `services/api-service/` (`node src/workers/index.js`) | none | Runs remediation job stages, outbox dispatch and reconciliation. |
+| GitHub service | `services/github-service/` | `github-service:50051` (gRPC) | GitHub App adapter: fetches changed files and snapshots, posts reviews, comments and check runs. |
+| Analysis service | `services/analysis-service/` | `analysis-service:50052` (gRPC) | Detection: tier 1 regex and dependency rules, tier 2 OpenGrep rules, optional tier 3 model triage. |
+| Remediation service | `services/remediation-service/` | `localhost:8002` | Turns a snapshot and confirmed findings into verified repair candidates. Proposes patches only. |
+| Remediation worker | `services/remediation-service/` (`python -m src.worker`) | none | Runs durable repair jobs. |
+| Sandbox broker | `services/remediation-service/Dockerfile.broker` | `localhost:8003` | Runs verification jobs and returns signed evidence. |
+| PostgreSQL | Compose service | `localhost:5432` | System of record. Neon in production. |
+| Prometheus, OpenTelemetry collector | Compose services | `9090`, `4317`/`4318` | Local metrics and traces only. |
 
-## Services
+How to run them is in [local-dev.md](../getting-started/local-dev.md).
 
-| Service | Path | Local port | Responsibility |
-|---|---|---:|---|
-| Frontend | `frontend/` | `5173` | React dashboard, onboarding, repositories, PR reports, findings, suppressions, account/settings pages. |
-| API service | `services/api-service/` | `3000` | Auth/session, GitHub OAuth, webhook ingest, PostgreSQL persistence, analysis orchestration, dashboard REST APIs. |
-| GitHub service | `services/github-service/` | `3002` inside Compose | GitHub App auth, PR changed-file fetch, summary comments, inline comments, check runs, optional notifications. |
-| Analysis service | `services/analysis-service/` | `8001` inside Compose | Changed-file security analysis using regex rules, dependency checks, OpenGrep, remediation patch metadata, optional LLM triage. |
-| Remediation service | `services/remediation-service/` | `8002` | Turns an exact-commit snapshot and confirmed findings into verified repair candidates. Proposes patches only. |
-| Remediation worker | Same image, `python -m src.worker` | none | Durable repair job execution, leases, fencing, spend accounting. |
-| Sandbox broker | `Dockerfile.broker` | `8003` | One-use isolated verification jobs returning authenticated evidence. |
-| API worker | API image, `node src/workers/index.js` | none | Control-plane job stages, outbox dispatch, reconciliation. |
-| OTel collector | Compose service | `4317`, `4318` | Local remediation trace sink. No upstream exporter in the development config. |
-| Postgres | Compose service | `5432` | Canonical relational data store. |
-| Prometheus | Compose service | `9090` | Local scrape target for service metrics. Nothing scrapes the deployed services. |
+## Pull request flow
 
-## Control Plane
+1. GitHub sends `pull_request`, `installation` and related events to `POST /webhooks/github` on
+   the API. The API verifies the HMAC signature with `GITHUB_WEBHOOK_SECRET` and deduplicates
+   deliveries by `webhook_deliveries.delivery_id`.
+2. The API stores the repository and pull request, creates an `analysis_runs` row, and asks the
+   GitHub service for the changed files at the head commit. A pull request with more than 200
+   analysable changed files is reviewed up to that cap: the first 200 in path order, so the
+   selection is the same on every run, and the check run says `Reviewed 200 of N changed files`.
+3. The API sends the files to the analysis service. Tier 1 and tier 2 run concurrently and are
+   merged in a fixed order. If any tier 2 batch fails, the tier fails closed rather than return a
+   partial result. Tier 3 triage runs only when a model is configured, and its failures do not
+   block the review.
+4. Findings are normalized, clustered, fingerprinted and stored, then filtered by suppressions and
+   baseline state. Findings in test code keep their original severity in the evidence but are
+   recorded as `info` and do not fail the check run.
+5. The API asks the GitHub service to post inline comments and one check run. A re-run edits the
+   App's own earlier comments instead of posting new ones.
+6. When remediation is enabled, the API queues a repair job for the head's open findings. Each
+   verified fix is published under its finding as a suggestion block; a finding with no fix gets a
+   one-line reason. The flow, the repair families and the flags are in the
+   [remediation service README](../../services/remediation-service/README.md).
 
-`services/api-service` owns the main application state and user-facing API:
+## Detection
 
-- `GET /health` validates API and Postgres health.
-- `/auth/*` handles GitHub OAuth, session cookies, logout, and current-user lookup.
-- `POST /webhooks/github` verifies GitHub signatures and ingests installation/repository/PR events.
-- `/api/installations/*` syncs GitHub App installations and repositories.
-- `/api/repositories/*` lists repositories, connects/disconnects them, requeues profiling, and toggles baseline mode.
-- `/api/reports/*` exposes analysis reports and summary counts.
-- `/api/findings/*`, `/api/pull-requests/:id/findings`, and `/api/suppressions/*` expose finding lifecycle and suppression APIs.
-- `/api/webhooks/events` surfaces recent PR/webhook-derived events for the dashboard.
-- `GET /metrics` exposes Prometheus metrics.
+- **Tier 1:** regex and dependency-risk rules in `services/analysis-service/src/security_rules.py`.
+- **Tier 2:** OpenGrep AST rules in `services/analysis-service/src/opengrep_rules/`, all written in
+  this repository, because the public rule libraries forbid use in a paid service (see
+  [third-party-rules.md](../legal/third-party-rules.md)). JavaScript, TypeScript and Python carry
+  most rules; Java, Go, Ruby, PHP, C#, template files and GitHub Actions workflows carry smaller
+  sets.
+- **Tier 3:** optional model triage, configured with `LLM_PROVIDER` and `LLM_API_KEY`.
 
-The API runs schema bootstrap locally on startup and production migrations from `deploy.sh` on the host before the new containers start.
+A rule posts only if it passes the publication policy. A rule that fails it is quarantined: it
+still runs and is counted, but nothing it finds reaches a reviewer. Rule counts, the policy and the
+analysis endpoints are in [analysis-service.md](../services/analysis-service.md). The measurements
+behind the policy are in [docs/validation/](../validation/README.md).
 
-## GitHub Integration Plane
+## Internal communication
 
-`services/github-service` is the GitHub API adapter. It exposes:
+The API calls the GitHub service and the analysis service over gRPC only. The definitions are in
+`proto/github.proto` and `proto/analysis.proto`. The calls are plaintext on the private Compose
+network and authenticated by a shared secret sent as `x-internal-secret` metadata
+(`GITHUB_SERVICE_INTERNAL_SECRET`, or `ANALYSIS_SERVICE_INTERNAL_SECRET` for analysis when set).
+A missing or wrong secret returns `UNAUTHENTICATED`. See
+[internal-grpc-auth.md](../runbooks/internal-grpc-auth.md).
 
-- `GET /health`
-- `GET /health/github-app`
-- `GET /metrics`
-- `POST /webhooks/github` for direct webhook testing
-- `/internal/*` endpoints used by the API service for changed files, comments, and check runs
+The GitHub service also has an Express app for direct webhook testing, health and metrics, but in
+production it runs with `SERVICE_MODE=grpc` and serves gRPC only. The analysis service keeps an
+HTTP app (FastAPI, `src/main.py`) for the remediation static-assertion check, benchmarks and
+`scripts/e2e-happy-path.sh`. The API calls the remediation service over HTTP, and only when
+remediation is enabled.
 
-Internal routes are protected with `GITHUB_SERVICE_INTERNAL_SECRET`. The service accepts `WEBHOOK_SECRET`; local Compose maps this from the root `GITHUB_WEBHOOK_SECRET`.
+## Data
 
-## Analysis Plane
+PostgreSQL is the source of truth. Schema changes are numbered SQL migrations in
+`services/api-service/migrations/`. Main tables:
 
-`services/analysis-service` exposes:
+- Installations and access: `installations`, `users`, `user_installations`, `repositories`,
+  `repository_access`.
+- Reviews: `pull_requests`, `analysis_runs`, `findings`, `suppressions`, `finding_outcomes`,
+  `quality_metrics_daily` (see [finding-outcomes.md](finding-outcomes.md)).
+- Ingest and audit: `webhook_deliveries`, `audit_logs`.
+- Remediation: `remediation_jobs`, `remediation_candidates`, `remediation_actions` and related
+  tables.
 
-- `GET /health`
-- `GET /metrics`
-- `POST /analyze/pr`
-- `POST /analyze/pr/tier1`
-- `POST /analyze/pr/tier2`
-- `POST /analyze/pr/tier3`
+Repository access is the intersection of the user's GitHub access and the App installation. In
+production the API connects with a restricted role that row-level security applies to (see
+[runtime-database-role.md](../runbooks/runtime-database-role.md)). Uninstalling the App deletes the
+installation's data (see [data-retention.md](data-retention.md)).
 
-Analysis requests and metrics require `x-internal-secret`. The expected value is `ANALYSIS_SERVICE_INTERNAL_SECRET` when set, otherwise `GITHUB_SERVICE_INTERNAL_SECRET`.
+## Security boundaries
 
-The combined `/analyze/pr` route:
+- Webhooks are HMAC-verified with `GITHUB_WEBHOOK_SECRET`.
+- Dashboard sessions use an `HttpOnly` `__session` cookie signed with `JWT_SECRET`. Mutating
+  requests require the `X-CSRF-Protection: 1` header. See the
+  [sign-in flow](../flows/user-authentication.html).
+- GitHub OAuth tokens are encrypted at rest with `ENCRYPTION_KEY`.
+- Internal gRPC calls require `x-internal-secret`. In production, `/metrics` requires it too.
+- The App asks for Contents read, Pull requests read and write, Checks read and write, and
+  Metadata read. No code path commits to a branch or merges a pull request.
 
-1. Filters OpenGrep rule fixtures. Test code is scanned; its findings are marked `in_test_code`, keep their `original_severity` in evidence, and are reported as `info` so they do not fail a check run.
-2. Runs Tier 1 regex and dependency checks and Tier 2 OpenGrep rules from `src/opengrep_rules/` concurrently, merging by tier so ordering is stable. Tier 2 scans in bounded batches.
-3. Runs Tier 3 LLM triage when configured.
-4. Clusters findings and returns normalized finding objects.
+The full list of controls and their state is in [security-guardrails.md](security-guardrails.md).
 
-Tier 3 failures are non-blocking. Tier 2 is not: a batch failure raises and the tier fails closed, because a partial scan that looks clean is worse than no scan.
+## Production
 
-## Remediation Plane
+Production runs on AWS. One EC2 host runs the `api`, `github` and `analysis` containers with
+docker compose behind Caddy (`api.mitig8it.com`). The frontend is in S3 behind CloudFront
+(`www.mitig8it.com`). Postgres is on Neon. The remediation service is built but not started.
+Deploys are manual through the `Deploy AWS` workflow. Details: [aws.md](../deployment/aws.md).
 
-`services/remediation-service` turns an exact-commit snapshot and confirmed findings into candidates that carry their own verification evidence. It has no GitHub, database, cloud, or shell tool available to the model, and it never executes repository code in its API process: checks run through the sandbox broker.
+## Naming
 
-The control plane in the API service owns everything durable: the job and action tables, leases and fencing, idempotency, spend reservations, the outbox, and reconciliation. It decides what may be presented and applied through the policy in `src/services/remediationPolicy.js`, and it is the only component that asks the GitHub service to write.
+The product was called CodeSentry. A few identifiers keep the old name because changing them needs
+a migration or would break users: the GitHub organization `aicodesentry`, the local database name
+`codesentry`, the API package name `codesentry-api` and the metric
+`codesentry_http_request_duration_seconds`. Use "mitig8it" everywhere else.
 
-Capabilities are `generate`, `publish`, `apply`, `merge`, and `auto_generate`, each requiring the global kill switch, its own flag, and its real dependencies. `auto_generate` is what queues a job after an analysis; it requires generation and publication together, because generating a fix that cannot be published under its finding is not useful.
+## Limitations
 
-See the [README](../../README.md) for the flag table and the repair families, and the [remediation runbook](../runbooks/remediation.md) for operations.
+- Rules favor precision over recall. A clean review does not mean the code is clean; recall by
+  vulnerability class is measured in [docs/validation/](../validation/README.md).
+- Dependency checks are pattern-based. They are not a full SBOM or CVE resolver.
+- One review covers at most 200 changed files. Findings in files beyond the cap are not reported
+  by that run.
+- Comment deduplication is by fingerprint and can miss duplicates that are worded differently.
+- Dashboard access is per user. It does not model GitHub team membership inside an organization.
+- There is no billing or plan enforcement.
+- Repair verification runs as ordinary subprocesses with no isolation (`development_unverified`),
+  which is one reason remediation is off in production.
 
-## Data Model
-
-PostgreSQL is the source of truth. Core tables include:
-
-- `installations`
-- `users`
-- `user_installations`
-- `repositories`
-- `repository_access`
-- `pull_requests`
-- `analysis_runs`
-- `findings`
-- `suppressions`
-- `audit_logs`
-- `webhook_deliveries`
-
-Key behaviors:
-
-- Webhook delivery idempotency uses `webhook_deliveries.delivery_id`.
-- Repository authorization is mediated through `repository_access`.
-- Findings are fingerprinted for dedupe and fixed-state transitions.
-- Suppressions can target a finding or fingerprint and write audit logs.
-- Baseline mode is tracked on repositories and findings.
-
-## Security Boundaries
-
-- GitHub webhooks are HMAC-verified with `GITHUB_WEBHOOK_SECRET`.
-- Dashboard auth uses an `HttpOnly` `__session` cookie signed with `JWT_SECRET`.
-- Mutating dashboard requests require `X-CSRF-Protection: 1`.
-- API CORS allows `FRONTEND_URL`, local dev origins, and the mitig8it.com production domains.
-- API-to-GitHub-service and API-to-analysis-service calls use shared internal secrets.
-- Production metrics endpoints require `x-internal-secret`.
-- GitHub OAuth tokens are encrypted with `ENCRYPTION_KEY`.
-
-## Local Infrastructure
-
-Primary local infrastructure is [docker-compose.yml](../../docker-compose.yml):
-
-- `postgres:15-alpine`
-- Backend service containers built from local Dockerfiles
-- Frontend Vite container
-- `prom/prometheus:v2.54.1`
-- Named volumes for Postgres and Prometheus data
-- One bridge network: `mitig8it-net`
-
-## Production Infrastructure
-
-Production runs on AWS and is deployed by the manual `deploy-aws.yml` workflow:
-
-- `frontend` -> S3 bucket behind CloudFront (`www.mitig8it.com`)
-- `api-service`, `github-service`, `analysis-service` -> containers on one EC2 host, run by docker compose behind Caddy (`api.mitig8it.com`)
-- `remediation-service` -> image built, not started in production
-- Container images -> ECR
-- Runtime secrets -> SSM Parameter Store under `/mitig8it/prod/`
-- Logs -> CloudWatch log group `/mitig8it/prod`
-- Database -> Neon Postgres; the API runs with the restricted runtime login, and `deploy.sh` uses the owner login for migrations
-
-See [aws.md](../deployment/aws.md).
+Open work is listed in [ROADMAP.md](../../ROADMAP.md). Debt that was left on purpose is in
+[known-debt.md](known-debt.md).

@@ -1,7 +1,10 @@
 # Contributing
 
-Thank you for looking. This document says how to run what is here, and what a change has to carry
-before it can be merged.
+This guide is for anyone changing mitig8it. It covers the tools you need, how to run the tests and
+benchmarks, what a new rule, fixture or repair family must include before it can be merged, and the
+conventions for commits and pull requests. To run the full stack locally, see
+[docs/getting-started/local-dev.md](docs/getting-started/local-dev.md). For how the system fits
+together, see [docs/architecture/overview.md](docs/architecture/overview.md).
 
 The short version: a rule needs a measurement, a fixture needs a proof, and a number needs a
 document.
@@ -42,6 +45,9 @@ Suites that need something `make test` does not provide, and that CI runs in the
 cd services/api-service && npm run test:integration:remediation   # needs a disposable _test database
 cd services/api-service && npm run test:integration:access
 cd services/api-service && npm run test:integration:lifecycle
+cd services/api-service && npm run test:integration:purge
+cd services/api-service && npm run test:integration:transport
+cd services/api-service && npm run test:integration:runtime-role
 cd services/github-service && npm run test:remediation
 cd frontend && npm run test:remediation-browser                   # Playwright, fixtures only
 node --test-reporter=tap services/remediation-service/tests/harness_spec.js
@@ -54,8 +60,8 @@ actionlint                                                        # lints the wo
 make bench
 ```
 
-It runs the tier 1 precision gate, the tier 2 precision gate, and the remediation corpus under the
-reference and engine-local adapters, and prints one table. The dated reference output for that
+It runs the rule quality gate, the tier 1 and tier 2 precision gates, and the remediation corpus
+under the reference and engine-local adapters, and prints one table. The dated reference output for that
 table, with a section on what each row does and does not mean, is in
 [docs/validation/README.md](docs/validation/README.md). Compare against that, not against an
 intuition about what a good number looks like.
@@ -87,13 +93,15 @@ posting policy decides from that measurement whether it reaches a reviewer.
    without an include reads every file in the batch.
 3. **Measure it.** Run the rule over the vulnerable corpus, adjudicate its findings by hand, and
    record the count and the precision. The command is in `benchmarks/vulnerable-corpus/README.md`.
-4. **Let the policy decide.** The posting policy is: a rule with at least three adjudicated
-   findings and precision below 0.8 is quarantined. A quarantined rule still runs and is still
-   counted, so it can be re-measured; nothing it produces reaches a reviewer. To bring one back
-   you need three adjudicated findings at or above the threshold, not an argument about the
-   pattern. Set `precision` and `posting` on the rule and write the measurement into its
-   `precision_evidence` string. `partition_by_posting_policy` in `main.py` is the one place that
-   reads them.
+4. **Let the gates decide.** A finding posts only if its rule declares `posting: post` and its
+   exact definition is in the publication allowlist (`src/publication-policy.json`). A new,
+   changed or re-enabled rule gets into the allowlist only with the holdout evidence described in
+   [benchmarks/rule-quality/README.md](benchmarks/rule-quality/README.md), checked by
+   `make bench-rule-quality`. Until then, declare it `posting: quarantine` with a
+   `posting_evidence` string: it still runs and is still counted, and nothing it produces reaches a
+   reviewer. Write any measured precision into `precision_evidence`. `partition_by_posting_policy`
+   in `main.py` is the one place that applies the gates; see
+   [docs/services/analysis-service.md](docs/services/analysis-service.md).
 5. **Add the cases.** Every finding you adjudicated true goes into
    `benchmarks/tier2-precision/cases.json` (or `tier1-precision` for a tier 1 rule) so the rule
    cannot stop matching silently, and every finding you adjudicated false goes in as a suppression
@@ -135,11 +143,15 @@ and a reviewed repair. Its shape is `fixture-schema.json`, and
 ## Adding a repair family
 
 A family is a class of vulnerability the engine can repair deterministically, with a generated
-test that proves the repair. There are five today: `sql_parameterization`, `command_arguments`,
-`path_containment`, `hardcoded_credential` and `code_injection_eval`.
+test that proves the repair. There are eight today. Seven are proven by a test in JavaScript and
+Python: `sql_parameterization`, `command_arguments`, `path_containment`, `hardcoded_credential`,
+`code_injection_eval`, `password_hashing` and `cookie_flags`. The eighth, `workflow_hardening`,
+covers GitHub Actions workflows and is shown by static assertion instead, because no test can
+show a workflow is secure.
 
-1. Declare it in `LANGUAGE_FAMILIES` in `services/remediation-service/src/families.py`, per
-   language. A family supported in one toolchain and not the other is normal.
+1. Declare it in `services/remediation-service/src/families.py` and add it to
+   `LANGUAGE_FAMILIES` for each language it supports. A family supported in one toolchain and
+   not the other is normal.
 2. Write the template that rewrites the sink, in `templates.py`, and the site model it needs in
    `sites.py`. A template that cannot name the sink must refuse with a reason code rather than
    guess; the refusal reasons are the useful output of this work, and
@@ -186,6 +198,20 @@ correct, whether a repair is one a reviewer would actually commit. Every precisi
 [Adding a rule](#adding-a-rule) spends those judgements directly. An agent can produce candidates
 all day. Someone has to be right about them.
 
+## Code style and pull requests
+
+- Keep service boundaries intact. The API reaches the GitHub and analysis services only through
+  their gRPC interfaces in `proto/`.
+- JavaScript: 2-space indentation, camelCase for variables and functions, PascalCase for React
+  components. Python: PEP 8, snake_case, type hints where practical. Environment variables are
+  UPPER_SNAKE_CASE.
+- Keep secrets out of git. Use the root `.env` locally; production secrets live in SSM Parameter
+  Store.
+- Add focused tests for changed behavior, especially request validation, orchestration, webhook
+  handling and analysis rules.
+- Fill in the pull request template: what changed, why, and how it was tested. Include
+  screenshots for UI changes.
+
 ## Sign-off, and why there is no contributor licence agreement
 
 Every commit needs a `Signed-off-by` line matching its author:
@@ -226,5 +252,5 @@ into the measurement.
 
 ## Security
 
-Do not open an issue for a vulnerability in Mitig8it itself. [SECURITY.md](SECURITY.md) says where
+Do not open an issue for a vulnerability in mitig8it itself. [SECURITY.md](SECURITY.md) says where
 to send it.

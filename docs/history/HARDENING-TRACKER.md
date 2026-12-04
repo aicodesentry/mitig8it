@@ -1,4 +1,4 @@
-# Mitig8it hardening tracker — completed local implementation
+# Mitig8it hardening tracker, completed local implementation
 
 Branch: `fix/security-analysis-hardening`; base: `6b02c87`; verified September 6, 2026.
 Scope: `BUG-REVIEW-2026-09-05.md` and directly connected defects.
