@@ -14,7 +14,7 @@ describe('repair request contract', () => {
     Object.assign(process.env, {
       REMEDIATION_ENABLED: 'true', REMEDIATION_GENERATE_ENABLED: 'true',
       REMEDIATION_SERVICE_URL: 'https://repair.example.run.app', REMEDIATION_SERVICE_INTERNAL_SECRET: 's',
-      GITHUB_SERVICE_URL: 'https://github.example.run.app', GITHUB_SERVICE_INTERNAL_SECRET: 's',
+      GITHUB_SERVICE_INTERNAL_SECRET: 's',
       REMEDIATION_SANDBOX_IMAGE_DIGEST: `registry.example/mitig8it/remediation@sha256:${'a'.repeat(64)}`,
       REMEDIATION_VERIFICATION_CHECKS_JSON: '[]',
       REMEDIATION_ALLOWED_RULE_FAMILIES_JSON: '["sql_parameterization","command_arguments","path_containment"]',

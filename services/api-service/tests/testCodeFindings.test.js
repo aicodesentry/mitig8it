@@ -1,4 +1,6 @@
-jest.mock('axios', () => ({ post: jest.fn() }));
+const mockGrpc = require('./helpers/grpcClientMocks');
+jest.mock('../src/clients/githubGrpcClient', () => mockGrpc.githubModule);
+jest.mock('../src/clients/analysisGrpcClient', () => mockGrpc.analysisModule);
 jest.mock('../src/db/findings', () => ({
   findByFingerprint: jest.fn().mockResolvedValue(null),
   upsert: jest.fn(),
@@ -17,7 +19,7 @@ jest.mock('../src/db/repositories', () => ({
 }));
 jest.mock('../src/utils/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 
-const axios = require('axios');
+const { transport } = mockGrpc;
 const findingsDb = require('../src/db/findings');
 const runs = require('../src/db/analysisRuns');
 const { triggerAnalysisJob, __private } = require('../src/services/prAnalysisOrchestrator');
@@ -33,7 +35,7 @@ const payload = {
   baseline_set: true,
 };
 
-const calls = (part) => axios.post.mock.calls.filter(([url]) => url.includes(part));
+const calls = mockGrpc.callsTo;
 const drain = () => new Promise((resolve) => setTimeout(resolve, 40));
 
 const RUNTIME_FINDING = {
@@ -76,15 +78,15 @@ const FILES = {
 };
 
 function mockRun(tierFindings, filePaths) {
-  axios.post.mockImplementation(async (url) => {
+  transport.mockImplementation(async (url) => {
     if (url.includes('/pulls/files')) {
-      return { data: { files: filePaths.map((path) => ({ path, patch: FILES[path], additions: 1 })) } };
+      return { files: filePaths.map((path) => ({ path, patch: FILES[path], additions: 1 })) };
     }
     if (url.includes('/files/content')) {
-      return { data: { files: filePaths.map((path) => ({ path, content: FILES[path].split('\n')[1].slice(1) })) } };
+      return { files: filePaths.map((path) => ({ path, content: FILES[path].split('\n')[1].slice(1) })) };
     }
-    if (url.includes('/tier')) return { data: { findings: tierFindings } };
-    return { data: { review_id: 1, check_run_id: 1 } };
+    if (url.includes('/tier')) return { findings: tierFindings };
+    return { review_id: 1, check_run_id: 1 };
   });
 
   findingsDb.upsert.mockImplementation(async (row) => ({
@@ -112,7 +114,6 @@ function mockRun(tierFindings, filePaths) {
 
 beforeEach(() => {
   jest.clearAllMocks();
-  process.env.INTERNAL_SERVICE_TRANSPORT = 'http';
   process.env.GITHUB_SERVICE_INTERNAL_SECRET = 'test-secret';
   findingsDb.findByFingerprint.mockResolvedValue(null);
 });

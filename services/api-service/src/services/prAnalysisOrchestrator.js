@@ -1,5 +1,4 @@
 const { pool } = require('../config/database');
-const axios = require('axios');
 const logger = require('../utils/logger');
 const requestContext = require('../utils/requestContext');
 const analysisMetrics = require('./analysisMetrics');
@@ -121,10 +120,6 @@ const normalizeSuggestionPatch = validatorPrivate.normalizePatch;
 const buildRepoAwareRemediation = validatorPrivate.buildRepoAwareRemediation;
 let analysisGrpcClient = null;
 let githubGrpcClient = null;
-
-function useGrpcTransport() {
-  return String(process.env.INTERNAL_SERVICE_TRANSPORT || '').toLowerCase() === 'grpc';
-}
 
 function getAnalysisGrpcClient() {
   if (!analysisGrpcClient) {
@@ -751,58 +746,24 @@ async function persistSurfaceDecisions(surfaceDecisions) {
   }
 }
 
-function isTransientServiceError(error) {
-  const code = String(error?.code || '').toUpperCase();
-  if (['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'EAI_AGAIN', 'ENOTFOUND'].includes(code)) {
-    return true;
-  }
-  const status = Number(error?.response?.status || 0);
-  return status >= 500 || /ECONNREFUSED|ECONNRESET|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|502|503|504/.test(error?.message || '');
-}
-
+// The GitHub adapter is reached only over gRPC. There is no per-call retry here: a
+// transient gRPC failure is classified by isTransientInfrastructureError and the run is
+// re-queued as a whole.
 async function githubServiceRequest(path, payload) {
-  if (useGrpcTransport()) {
-    const client = getGitHubGrpcClient();
-    const methods = {
-      '/internal/github/pulls/files': () => client.fetchPullRequestFiles(payload),
-      '/internal/github/files/content': () => client.fetchFileContents(payload),
-      '/internal/github/reviews/submit': () => client.submitPullRequestReview(payload),
-      '/internal/github/comments/inline': () => client.postInlineComment(payload),
-      '/internal/github/comments/retire': () => client.retireInlineComments(payload),
-      '/internal/github/check-runs': () => client.createCheckRun(payload),
-    };
-
-    if (!methods[path]) {
-      throw new Error(`Unsupported GitHub gRPC operation for ${path}`);
-    }
-    return methods[path]();
-  }
-
-  const baseUrl = process.env.GITHUB_SERVICE_URL || 'http://github-service:3002';
-  const internalSecret = process.env.GITHUB_SERVICE_INTERNAL_SECRET;
-  if (!internalSecret) {
-    throw new Error('Missing GITHUB_SERVICE_INTERNAL_SECRET');
-  }
-
-  const requestConfig = {
-    timeout: 45000,
-    headers: { 'x-internal-secret': internalSecret, ...requestContext.toHeaders() },
+  const client = getGitHubGrpcClient();
+  const methods = {
+    '/internal/github/pulls/files': () => client.fetchPullRequestFiles(payload),
+    '/internal/github/files/content': () => client.fetchFileContents(payload),
+    '/internal/github/reviews/submit': () => client.submitPullRequestReview(payload),
+    '/internal/github/comments/inline': () => client.postInlineComment(payload),
+    '/internal/github/comments/retire': () => client.retireInlineComments(payload),
+    '/internal/github/check-runs': () => client.createCheckRun(payload),
   };
-  let lastError = null;
-  for (let attempt = 1; attempt <= 3; attempt += 1) {
-    try {
-      const response = await axios.post(`${baseUrl}${path}`, payload, requestConfig);
-      return response.data;
-    } catch (error) {
-      lastError = error;
-      if (!isTransientServiceError(error) || attempt === 3) break;
-    }
-  }
 
-  if (isTransientServiceError(lastError)) {
-    throw new Error(`GitHub service unreachable after 3 attempts: ${lastError.message}`);
+  if (!methods[path]) {
+    throw new Error(`Unsupported GitHub gRPC operation for ${path}`);
   }
-  throw lastError;
+  return methods[path]();
 }
 
 async function submitReviewWithFallback({
@@ -932,20 +893,6 @@ async function retireInformationalComments({ owner, repo, prNumber, installation
   }
 }
 
-function analysisServiceHeaders() {
-  const internalSecret =
-    process.env.ANALYSIS_SERVICE_INTERNAL_SECRET || process.env.GITHUB_SERVICE_INTERNAL_SECRET;
-
-  if (!internalSecret) {
-    throw new Error('Missing ANALYSIS_SERVICE_INTERNAL_SECRET or GITHUB_SERVICE_INTERNAL_SECRET');
-  }
-
-  return {
-    'x-internal-secret': internalSecret,
-    ...requestContext.toHeaders(),
-  };
-}
-
 async function upsertFinding({ finding, runId, pullRequestId, repositoryId, installationId, prNumber, commitSha, isBaseline }) {
   const normalized = normalizeFinding(finding);
   const fingerprint = normalized.fingerprint || calculateFingerprint(normalized);
@@ -1009,27 +956,18 @@ async function applySuppressions(findingRows, repositoryId) {
 }
 
 async function callAnalysisTier(tierPath, payload, timeout) {
-  if (useGrpcTransport()) {
-    const client = getAnalysisGrpcClient();
-    const methods = {
-      '/analyze/pr': () => client.analyzePullRequest(payload, timeout),
-      '/analyze/pr/tier1': () => client.analyzeTier1(payload, timeout),
-      '/analyze/pr/tier2': () => client.analyzeTier2(payload, timeout),
-      '/analyze/pr/tier3': () => client.triageFindings(payload, timeout),
-    };
+  const client = getAnalysisGrpcClient();
+  const methods = {
+    '/analyze/pr': () => client.analyzePullRequest(payload, timeout),
+    '/analyze/pr/tier1': () => client.analyzeTier1(payload, timeout),
+    '/analyze/pr/tier2': () => client.analyzeTier2(payload, timeout),
+    '/analyze/pr/tier3': () => client.triageFindings(payload, timeout),
+  };
 
-    if (!methods[tierPath]) {
-      throw new Error(`Unsupported analysis gRPC operation for ${tierPath}`);
-    }
-    return methods[tierPath]();
+  if (!methods[tierPath]) {
+    throw new Error(`Unsupported analysis gRPC operation for ${tierPath}`);
   }
-
-  const baseUrl = process.env.ANALYSIS_SERVICE_URL || 'http://analysis-service:8001';
-  const response = await axios.post(`${baseUrl}${tierPath}`, payload, {
-    timeout,
-    headers: analysisServiceHeaders(),
-  });
-  return response.data;
+  return methods[tierPath]();
 }
 
 async function persistAndFilter({ findings, files, runId, pullRequestId, repositoryId, installationId, prNumber, commitSha, baselineSet }) {

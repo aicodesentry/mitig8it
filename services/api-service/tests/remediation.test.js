@@ -40,7 +40,6 @@ function enableRemediation() {
   process.env.REMEDIATION_PUBLISH_ENABLED = 'true';
   process.env.REMEDIATION_SERVICE_URL = 'http://repair';
   process.env.REMEDIATION_SERVICE_INTERNAL_SECRET = 'repair';
-  process.env.GITHUB_SERVICE_URL = 'http://github';
   process.env.GITHUB_SERVICE_INTERNAL_SECRET = 'github';
   process.env.REMEDIATION_SANDBOX_IMAGE_DIGEST = 'sha256:aaaa';
   process.env.REMEDIATION_VERIFICATION_CHECKS_JSON = '["unit","scan"]';

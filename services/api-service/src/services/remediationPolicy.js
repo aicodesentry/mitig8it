@@ -90,10 +90,12 @@ function getPolicy() {
     protected_branch_patterns: Array.isArray(protectedBranchPatterns) ? protectedBranchPatterns.filter((p) => typeof p === 'string' && p) : [],
     input_usd_per_million_tokens: Number(process.env.REMEDIATION_INPUT_USD_PER_MILLION_TOKENS),
     output_usd_per_million_tokens: Number(process.env.REMEDIATION_OUTPUT_USD_PER_MILLION_TOKENS),
-    repair_service_configured: Boolean(process.env.REMEDIATION_SERVICE_URL && process.env.REMEDIATION_SERVICE_INTERNAL_SECRET && process.env.GITHUB_SERVICE_URL && process.env.GITHUB_SERVICE_INTERNAL_SECRET && sandboxImage && Array.isArray(verificationChecks) && Array.isArray(allowedRuleFamilies) && Number.isFinite(Number(process.env.REMEDIATION_INPUT_USD_PER_MILLION_TOKENS)) && Number.isFinite(Number(process.env.REMEDIATION_OUTPUT_USD_PER_MILLION_TOKENS))),
+    repair_service_configured: Boolean(process.env.REMEDIATION_SERVICE_URL && process.env.REMEDIATION_SERVICE_INTERNAL_SECRET && process.env.GITHUB_SERVICE_INTERNAL_SECRET && sandboxImage && Array.isArray(verificationChecks) && Array.isArray(allowedRuleFamilies) && Number.isFinite(Number(process.env.REMEDIATION_INPUT_USD_PER_MILLION_TOKENS)) && Number.isFinite(Number(process.env.REMEDIATION_OUTPUT_USD_PER_MILLION_TOKENS))),
     // The GitHub adapter transport for comments and check runs. It has never carried a
-    // contents write, and since the App dropped that permission it cannot.
-    github_write_configured: Boolean(process.env.GITHUB_SERVICE_URL && process.env.GITHUB_SERVICE_INTERNAL_SECRET),
+    // contents write, and since the App dropped that permission it cannot. The adapter is
+    // reached over gRPC, whose target defaults to github-service:50051 when GITHUB_GRPC_URL
+    // is unset, so the shared secret is the only setting it cannot run without.
+    github_write_configured: Boolean(process.env.GITHUB_SERVICE_INTERNAL_SECRET),
   };
 }
 
