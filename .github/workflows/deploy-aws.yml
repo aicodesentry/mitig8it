@@ -188,6 +188,12 @@ jobs:
             exit 1
           fi
 
+      - name: Enforce quality evidence before shipping
+        uses: ./.github/actions/quality-readiness
+        with:
+          environment: production
+          component: all
+
       - name: Configure AWS credentials (OIDC)
         uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
@@ -286,6 +292,12 @@ jobs:
               exit 1
             fi
           done
+
+      - name: Enforce quality evidence before shipping
+        uses: ./.github/actions/quality-readiness
+        with:
+          environment: production
+          component: all
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
