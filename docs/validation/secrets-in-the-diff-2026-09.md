@@ -1,7 +1,7 @@
 # Secrets in the diff, September 2026
 
 The second of the four categories
-[community-rules-adoption.md](../architecture/community-rules-adoption.md) ranks above
+[tier 2 detection plan](../history/TIER2-DETECTION-PLAN-2026-09.md) ranks above
 everything else, and the one the product was worst at. Coverage before this change was one
 tier 1 regex, `secret.hardcoded.credential`: a credential-ish identifier, a colon or an equals
 sign, and twelve or more characters of anything. No key formats, no structural verification, no

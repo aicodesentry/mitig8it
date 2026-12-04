@@ -1,6 +1,8 @@
 # Changelog
 
-All notable changes to this project are documented here.
+All notable changes to the mitig8it GitHub Action and the code it ships are documented here, for
+users deciding whether to upgrade. The release workflow publishes each version's section as its
+release notes.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the versions
 follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). What the version number promises
@@ -56,9 +58,9 @@ point at which what exists becomes something a stranger can pin.
   positive, 1 that could not be called either way
   ([docs/validation/action-trial-2026-09.md](docs/validation/action-trial-2026-09.md)).
 - **Fixes verified by execution.** For a finding in `sql_parameterization`, `command_arguments`,
-  `path_containment`, `hardcoded_credential` or `code_injection_eval`, on JavaScript or Python, the
-  engine writes a regression test, runs it against the original tree to confirm it fails, applies
-  the repair, and runs it again to confirm it passes. It refuses rather than guessing, and the
+  `path_containment`, `hardcoded_credential`, `code_injection_eval`, `password_hashing` or
+  `cookie_flags`, on JavaScript or Python, the engine writes a regression test, runs it against the
+  original tree to confirm it fails, applies the repair, and runs it again to confirm it passes. It refuses rather than guessing, and the
   refusal reasons are counted output rather than silence.
 - **Fixes verified by static assertion**, for the one family that cannot be executed. A workflow
   file has no test to run, so the rule that flagged the line is re-run over the original and the
@@ -110,8 +112,8 @@ only here.
   clean.
 - **Verification is development-grade or weaker.** Tests run as ordinary subprocesses with no
   network, kernel or filesystem isolation, in the Action and the App alike. Every executed
-  candidate is `development_unverified` and every comment says "development sandbox". The isolated
-  job is written and has never been proven to run.
+  candidate is `development_unverified` and every comment says "development sandbox". The
+  Kubernetes Job driver for isolated verification is written and has never run.
 - **17 verified fixes on real vulnerable code**, out of 249 corpus findings in a supported family:
   8 verified by running a test and 9 at `static_assertion`, where nothing executed. The binding
   constraint on the executed 8 is loading the module the proof names;

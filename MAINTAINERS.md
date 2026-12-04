@@ -1,6 +1,10 @@
 # Maintainers
 
-## Today
+This page says who maintains mitig8it, how decisions are made, how someone becomes a maintainer,
+and what happens if the maintainer is unavailable. It is for contributors and for anyone relying on
+the project.
+
+## Current maintainers
 
 | Area | Maintainer |
 | --- | --- |
@@ -8,7 +12,7 @@
 
 One maintainer, and a codebase where a large share of the commits were written by AI agents under
 that maintainer's direction. [CONTRIBUTING.md](CONTRIBUTING.md) says what that means for you in
-practice. Naming a committee that does not exist would be worse than saying this plainly.
+practice.
 
 ## How a decision gets made
 

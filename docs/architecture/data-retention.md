@@ -1,5 +1,7 @@
 # Data retention
 
+This page describes what mitig8it does with stored data when a GitHub App installation is removed: the grace period, the purge, and the one record that is kept. It is for contributors who add tables (every new table with installation data must join the purge) and for anyone answering a data-deletion question.
+
 Uninstalling the App deletes all stored data for that installation within 24 hours.
 
 ## What happens on uninstall
@@ -34,14 +36,16 @@ re-derived from GitHub on the next installation sync, so a reinstall recovers th
 ## The purge
 
 The purge runs from the API's own sweep (every 15 minutes by default,
-`INSTALLATION_PURGE_SWEEP_MS`) and from the remediation reconciler. Both call the same
+`INSTALLATION_PURGE_SWEEP_MS`), which runs whether or not remediation is enabled, and from
+the remediation reconciler when that runs. Production runs only the API sweep. Both call the same
 function, which locks the installation row and re-reads `purge_after` under that lock,
 so a reinstall that lands after a purge was claimed still wins and two runners never
 duplicate work.
 
 Everything for one installation is deleted in one transaction. A partial purge would
 leave rows whose parents are gone and no honest count to record. Deletion runs in
-dependency order, children before parents, because every foreign key to `installations`
+dependency order, children before parents (the list is `PURGE_STEPS` in
+`services/api-service/src/services/installationPurge.js`), because every foreign key to `installations`
 is `NO ACTION` or `ON DELETE SET NULL`: nothing cascades on its own, and `repositories`
 in particular would be silently orphaned rather than deleted.
 

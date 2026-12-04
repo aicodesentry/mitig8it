@@ -11,7 +11,7 @@ Status: implementation specification; no infrastructure or product changes appli
 > a developer with GitHub's own "Commit suggestion" button, under that developer's
 > identity. Sections 1, 6 (the apply and merge endpoints) and the W12 row are read as
 > history; everything about generation, verification, evidence and publication still
-> describes the system. See [the progress ledger](agentic-remediation-progress.md).
+> describes the system. See [the progress ledger](AGENTIC-REMEDIATION-LEDGER-2026-09.md).
 >
 > Also superseded, 2026-12-04: the infrastructure choices below (Cloud Tasks, GCS, GKE
 > Sandbox, a GCP project and Workload Identity) assumed GCP. Production now runs on AWS

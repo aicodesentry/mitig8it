@@ -1,6 +1,8 @@
 # Finding outcomes and quality metrics
 
-Two tables. `finding_outcomes` is the append-only record of what happened to every
+This page describes how mitig8it records what happens to each finding and each published fix, and how it rolls those records up into apply, dismiss and residual rates. It is for contributors who add a new outcome, a new writer, or a report that reads these tables.
+
+There are two tables. `finding_outcomes` is the append-only record of what happened to every
 finding and to every fix the app published. `quality_metrics_daily` is a roll-up of it,
 recomputed on a schedule and holding no fact of its own.
 
@@ -114,6 +116,11 @@ The `quality_metrics` step of `services/api-service/src/services/remediationReco
 recomputes a trailing 35 days per installation and republishes the gauges. It runs at most
 once per `QUALITY_METRICS_INTERVAL_MS` (default 3600000), whatever the reconciler's own
 period is. One failing installation does not stop the rest.
+
+The reconciler runs only in the remediation worker (`src/workers/index.js`, or in-process
+with `REMEDIATION_WORKER_INPROCESS=true`). Production runs neither, so in production
+`quality_metrics_daily` is not refreshed and the quality gauges are not set. The outcome log
+itself is still written.
 
 Gauges, labelled `installation_id` and `window`: `mitig8it_quality_apply_rate`,
 `mitig8it_quality_dismiss_rate`, `mitig8it_quality_residual_rate`. A rate with no

@@ -1,22 +1,44 @@
-# Mitig8it Frontend
+# frontend
 
-React/Vite dashboard for the Mitig8it GitHub security reviewer.
+This page describes the mitig8it web frontend (`frontend/`): the public site and the signed-in dashboard. It is for contributors who change pages or the API client. It covers the stack, how the frontend reaches the API, its routes, its one environment variable, and how to run, test and ship it.
 
 ## Stack
 
-- React 18
-- Vite
-- React Router
-- Tailwind CSS
-- Axios
-- Lucide icons
-- Vitest and Testing Library
+React 19, React Router, Vite, Tailwind CSS, Axios and Lucide icons. Tests use Vitest and Testing Library.
 
-## Local Development
+## How it reaches the API
 
-From the repository root, Docker Compose starts the frontend at `http://localhost:5173`.
+The frontend talks only to the api-service. All calls go through the Axios client in `src/services/api.js`, which:
 
-For standalone frontend work:
+- sends the `__session` cookie (`withCredentials: true`); there is no token in local storage;
+- adds `X-CSRF-Protection: 1` to every request, which the API requires on unsafe requests that carry the cookie;
+- on most `401` responses while on a `/dashboard` or `/app` page, clears private caches and sends the user to `/`.
+
+API groups: `authAPI`, `installationAPI`, `repositoryAPI`, `remediationAPI`, `findingAPI`, `suppressionAPI`, `reportsAPI` and `analysisAPI`.
+
+Sign-in is a full-page redirect to `/auth/github` on the API. See [user authentication](../flows/user-authentication.html).
+
+## Environment
+
+| Variable | Purpose |
+|---|---|
+| `VITE_API_URL` | API base URL, read at build time. When empty, the browser calls the API on its own origin, except on `localhost` or `127.0.0.1`, where it falls back to `http://localhost:3000`. |
+
+In production `VITE_API_URL` is empty: CloudFront serves the frontend at `https://www.mitig8it.com` and routes `/api/*`, `/auth/*` and `/health` to the API, so the session cookie stays first-party.
+
+## Routes
+
+Public: `/`, `/auth/callback`, `/examples`, `/benchmarks`, `/security`, `/about`, `/privacy`, `/terms`. `/customers` redirects to `/examples`.
+
+Dashboard (signed in), under `/dashboard`: `home`, `onboarding`, `repositories`, `repositories/:repositoryId`, `pull-requests/:pullRequestId/findings`, `findings/:findingId`, `suppressions`, `reports` and `settings`. The old `analysis`, `subscription`, `support` and `profile` paths redirect to `/dashboard/home`. `/app/*` redirects to `/dashboard`, and any unknown path to `/`.
+
+Routes are defined in `src/App.jsx`. Pages live in `src/pages/`, shared components in `src/components/` (primitives in `src/components/ui/`), and the auth, onboarding and theme providers in `src/contexts/`.
+
+## Run locally
+
+From the repository root, `docker compose up` starts the frontend at `http://localhost:5173` with the rest of the stack. See [local development](../getting-started/local-dev.md).
+
+To run it on its own against an API on `localhost:3000`:
 
 ```bash
 cd frontend
@@ -24,90 +46,16 @@ npm install
 npm run dev
 ```
 
-The frontend reads `VITE_API_URL` at build time. Local default behavior falls back to `http://localhost:3000` when running on `localhost` or `127.0.0.1`.
-
-## Scripts
+## Test
 
 ```bash
-npm run dev       # Start Vite dev server
-npm run build     # Production build
-npm run preview   # Preview production build
-npm run lint      # ESLint
-npm test          # Vitest once
+cd frontend
+npm run lint
+npm test             # Vitest, single run
 npm run test:watch
+npm run build        # production build into dist/
 ```
 
-## Routes
+## Deploy
 
-Public routes:
-
-- `/`
-- `/auth/callback`
-- `/examples`
-- `/benchmarks`
-- `/customers`
-- `/security`
-- `/about`
-- `/privacy`
-- `/terms`
-
-Protected dashboard routes:
-
-- `/dashboard/home`
-- `/dashboard/analysis`
-- `/dashboard/onboarding`
-- `/dashboard/repositories`
-- `/dashboard/repositories/:repositoryId`
-- `/dashboard/pull-requests/:pullRequestId/findings`
-- `/dashboard/findings/:findingId`
-- `/dashboard/suppressions`
-- `/dashboard/reports`
-- `/dashboard/subscription`
-- `/dashboard/support`
-- `/dashboard/profile`
-- `/dashboard/settings`
-
-`/app/*` redirects to `/dashboard`.
-
-## API Integration
-
-API helpers live in `src/services/api.js`.
-
-Main API groups:
-
-- `authAPI`
-- `installationAPI`
-- `repositoryAPI`
-- `findingAPI`
-- `suppressionAPI`
-- `reportsAPI`
-- `analysisAPI`
-
-The Axios client:
-
-- Uses `withCredentials: true` for the API session cookie.
-- Adds `X-CSRF-Protection: 1` to requests.
-- Redirects protected routes to `/` on most `401` responses.
-- Clears legacy localStorage token state because auth is cookie-based.
-
-## Project Structure
-
-```text
-src/
-  components/      Shared layout, marketing, UI, status, modal, and shell components
-  components/ui/   Small reusable primitives
-  contexts/        Auth, onboarding, and theme providers
-  hooks/           Shared React hooks
-  pages/           Route-level pages
-  services/        API client wrappers
-  test/            Test setup
-```
-
-## Environment
-
-| Variable | Description |
-|---|---|
-| `VITE_API_URL` | API service URL. Local default: `http://localhost:3000`. |
-| `VITE_ANALYSIS_SERVICE_URL` | Optional override for direct analysis-service experiments; defaults to `VITE_API_URL`. |
-
-The production build runs in the `frontend` job of `.github/workflows/deploy-aws.yml`, with `VITE_API_URL` empty so the browser calls the API on its own origin. The build is uploaded to S3 and served by CloudFront at `https://www.mitig8it.com`; see [AWS deployment](../deployment/aws.md).
+The `frontend` job of the `Deploy AWS` workflow (`.github/workflows/deploy-aws.yml`) builds with `VITE_API_URL` empty, uploads `dist/` to S3, and invalidates CloudFront. It runs only after the backend deploy passes its health check. See [AWS deployment](../deployment/aws.md).

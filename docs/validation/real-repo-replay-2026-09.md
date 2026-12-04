@@ -20,7 +20,7 @@ fixes). Because the GitHub responses are cached, the two passes saw byte-identic
   `agent_needed` rather than attempted.
 * **Verification is `development_unverified`.** `allow_development_verification` is on and
   no sandbox image digest is set, which is the same level every result in
-  `docs/architecture/agentic-remediation-progress.md` carries. This measures pipeline
+  the [remediation ledger](../history/AGENTIC-REMEDIATION-LEDGER-2026-09.md) carries. This measures pipeline
   integrity, not repair quality.
 
 ## Summary
@@ -94,7 +94,7 @@ harness artifact: `scripts/replay/selftest.py` puts an obvious SQL injection thr
 same worker and gets a finding, a template candidate and a passing sandbox check. The
 custom taint rules in `src/opengrep_rules` simply do not match anything in 165 merged pull
 requests of mature libraries. That is consistent with the analyzer-coverage gap already
-recorded in `docs/architecture/agentic-remediation-progress.md`: coverage of the detection
+recorded in the [remediation ledger](../history/AGENTIC-REMEDIATION-LEDGER-2026-09.md): coverage of the detection
 tiers is unmeasured, and this replay measures only that it is low on ordinary code, not
 whether it misses real vulnerabilities.
 
@@ -183,8 +183,8 @@ Fix commit `c963e9d3`. Test: `tests/test_prose_path_scope.py`.
 
 | Item | Evidence | Why not fixed |
 | --- | --- | --- |
-| `null.pointer.deref` is a method-chain detector | `security_rules.py:611`. 85 of 134 findings (63%). See observation 1. | Rule semantics. Changing the pattern changes what the product detects and is a rule decision, not a robustness fix. |
-| Four rules carry a negative lookahead after `.*`, which excludes nothing | `security_rules.py:594`, `:611`, `:305`, `:627`. See observation 2. | Same. The repository has fixed this exact shape once before, in `auth.bypass.missing_check` (`security_rules.py:39-42`), so the correction is known; it belongs in a rule-quality change with its own before/after measurement, not in a robustness pass. |
+| `null.pointer.deref` is a method-chain detector | `security_rules.py:611`. 85 of 134 findings (63%). See observation 1. | Rule semantics. Changing the pattern changes what the product detects and is a rule decision, not a hardening fix. |
+| Four rules carry a negative lookahead after `.*`, which excludes nothing | `security_rules.py:594`, `:611`, `:305`, `:627`. See observation 2. | Same. The repository has fixed this exact shape once before, in `auth.bypass.missing_check` (`security_rules.py:39-42`), so the correction is known; it belongs in a rule-quality change with its own before/after measurement, not in a hardening pass. |
 | `integer.overflow` matches `int(` without a word boundary | `security_rules.py:602`. Matched `UniqueConstraint(` and `fingerprint(`. | Same. It is a one-character change but it removes findings, and the brief for this pass forbids narrowing rules. |
 | Tier 1 has no notion of a comment | 6 of the 30 read findings were on a comment or a docstring example, two at `high`. | Needs a per-language comment model; tier 1 is deliberately a line regex pass. Tier 2 already ignores comments because it parses. |
 | Tier 1 can exceed the orchestrator's 30-second budget on a large pull request | Measured: 200 files of 75 kB each (15 MB, inside the 200-file and 200 kB-per-file caps) takes **50 s** in tier 1. Cost is spread evenly over the 35 rules at about 2.5 ms per rule per 75 kB, not one pathological regex. The worst legal payload, 300 files at 200 kB, is about 200 s against a 30 s budget in `prAnalysisOrchestrator.js:1021`. | Every option changes behaviour that needs a decision: raise the tier 1 timeout, add an aggregate byte budget that reports skipped files as a limitation, or move the rule loop to processes (Python's `re` holds the GIL, so threads do not help). No pull request in this corpus came close: the largest was 931 kB and the slowest tier 1 was 568 ms. |

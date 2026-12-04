@@ -104,7 +104,7 @@ trials are needed for broader quality claims. Keep these cases fixed for
 comparisons and record any subsequent fixture changes.
 
 Live model calls cost money; use an explicit bounded budget and configured
-model prices. Run locally, without Google Cloud deployment. Local reports must
+model prices. Run locally against a local analysis service. Local reports must
 remain usable without LangSmith. LangSmith uploads are optional and must stay
 within the user's verified zero-cost configuration; a tracing flag or local
 budget does not itself guarantee a zero LangSmith bill. Never put API keys in

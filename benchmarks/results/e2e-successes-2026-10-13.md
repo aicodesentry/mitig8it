@@ -53,7 +53,7 @@ both times. Tier 3 (model triage and recommendation) did not run: no working mod
 
 ## js-credential-api-key
 
-**Finding:** `opengrep.cwe-798.hardcoded-secret-js` at `app.js:2`, critical, CWE-798, confidence 0.99. Hardcoded credential — use environment variables
+**Finding:** `opengrep.cwe-798.hardcoded-secret-js` at `app.js:2`, critical, CWE-798, confidence 0.99. Hardcoded credential: use environment variables
 
 **Flagged code:** `const API_KEY = 'sk-live-3f9ab2c1d4e5f6a7';`
 
@@ -132,7 +132,7 @@ both times. Tier 3 (model triage and recommendation) did not run: no working mod
 
 ## js-hardcoded-secret
 
-**Finding:** `opengrep.cwe-798.hardcoded-secret-js` at `app.js:2`, critical, CWE-798, confidence 0.99. Hardcoded credential — use environment variables
+**Finding:** `opengrep.cwe-798.hardcoded-secret-js` at `app.js:2`, critical, CWE-798, confidence 0.99. Hardcoded credential: use environment variables
 
 **Flagged code:** `const apiKey = "sk-live-7f3a91bc44de2210";`
 
@@ -257,7 +257,7 @@ both times. Tier 3 (model triage and recommendation) did not run: no working mod
 
 ## js-sql-exports-assignment
 
-**Finding:** `opengrep.cwe-89.sql-template-literal` at `app.js:2`, critical, CWE-89, confidence 0.90. SQL query built with template literal — use parameterized queries
+**Finding:** `opengrep.cwe-89.sql-template-literal` at `app.js:2`, critical, CWE-89, confidence 0.90. SQL query built with template literal: use parameterized queries
 
 **Flagged code:** `return db.query(`SELECT id FROM customers WHERE email = '${email}'`);`
 
@@ -273,7 +273,7 @@ both times. Tier 3 (model triage and recommendation) did not run: no working mod
 
 ## js-sql-module-function
 
-**Finding:** `opengrep.cwe-89.sql-template-literal` at `app.js:2`, critical, CWE-89, confidence 0.90. SQL query built with template literal — use parameterized queries
+**Finding:** `opengrep.cwe-89.sql-template-literal` at `app.js:2`, critical, CWE-89, confidence 0.90. SQL query built with template literal: use parameterized queries
 
 **Flagged code:** `return db.query(`SELECT id, total FROM orders WHERE reference = '${reference}'`);`
 
@@ -349,7 +349,7 @@ both times. Tier 3 (model triage and recommendation) did not run: no working mod
 
 ## python-module-scope-env
 
-**Finding:** `opengrep.cwe-78.command-injection-input` at `app.py:10`, critical, CWE-78, confidence 0.99. Command execution with user-controlled input — use subprocess with argument list
+**Finding:** `opengrep.cwe-78.command-injection-input` at `app.py:10`, critical, CWE-78, confidence 0.99. Command execution with user-controlled input: use subprocess with argument list
 
 **Flagged code:** `RESULT = subprocess.run("rsync -a /var/data " + TARGET, shell=True)`
 
@@ -384,7 +384,7 @@ both times. Tier 3 (model triage and recommendation) did not run: no working mod
 
 ## python-sql-psycopg-format
 
-**Finding:** `opengrep.cwe-89.sql-injection-format` at `app.py:6`, critical, CWE-89, confidence 0.95. SQL query built with string formatting — use parameterized queries
+**Finding:** `opengrep.cwe-89.sql-injection-format` at `app.py:6`, critical, CWE-89, confidence 0.95. SQL query built with string formatting: use parameterized queries
 
 **Flagged code:** `sql = "SELECT id, subject FROM tickets WHERE status = '%s'" % status`
 

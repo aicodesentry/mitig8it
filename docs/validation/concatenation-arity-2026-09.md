@@ -1,6 +1,9 @@
 # A concatenated sink was only found when it had few enough pieces
 
-Measured 2026-09-28, on the pull request that found it.
+Measured 2026-09-28, on the pull request that found it. This record explains why 42 rule clauses
+missed a concatenated SQL or command sink once it had enough pieces, what the fix changed in each
+language pack, and what it cost on every precision gate. It is for anyone changing a
+concatenation rule.
 
 ## What was wrong
 

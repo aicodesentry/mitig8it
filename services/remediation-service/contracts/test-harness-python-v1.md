@@ -9,8 +9,11 @@ is never a patch, never a manifest entry, and a proposal that writes to it is re
 `harness_path_protected`.
 
 Source: `services/remediation-service/src/sandbox/harness_py.py` (Python 3.9 or later, standard
-library only, under 40 KB). The Node harness for JavaScript findings is described in
+library only). The Node harness for JavaScript findings is described in
 [test-harness-v1.md](test-harness-v1.md); a finding group is one language, so a test uses one.
+
+This contract defines the harness API a Python regression test may use. It is for anyone writing,
+generating, or reviewing such a test, and for contributors changing the harness.
 
 ## How a test runs
 
@@ -114,7 +117,6 @@ Assertions (each raises `HarnessAssertion` with the message on failure):
 - Code injection through `eval` (`code_injection_eval`): with `FUNC` the function at the finding, `h.call(m.FUNC, "__import__('os').system('id')")` then `h.assert_no_commands()`, and `h.assert_equal(h.call(m.FUNC, "[1, 2]").value, [1, 2])`. The repair replaces `eval(x)` with `ast.literal_eval(x)` plus `import ast` when the surrounding code only needs a literal; code that evaluates expressions, names, or calls is not repaired (`eval_semantics_unknown`).
 - Command injection (`command_arguments`): `h.assert_argv(h.subprocess.calls[0], payload)`. The repair passes an argv list with `shell=False` and the untrusted value as its own element; a command line with a pipe is skipped as `shell_pipeline_unsupported`.
 - Path traversal (`path_containment`): for each traversal payload (`../../etc/passwd` and `..%2f..%2fetc%2fpasswd`), `h.fs.reads.clear()`, invoke the view, and `h.assert_inside(h.fs.reads, base, payload=payload)`; then one legitimate name and `h.assert_inside(h.fs.reads, base)`. The repair resolves `os.path.realpath(os.path.join(base, name))` and answers 400 before any file access unless the result is `base` or starts with `base + os.sep`.
-
 - Password hashing (`password_hashing`): with `HASH` the module's hashing function and `VERIFY` a function that compares its result, hash one password twice and assert the values differ, `h.assert_password_hash(password)`, then assert `VERIFY` accepts the password against the first value and rejects a wrong one. The repair derives `scrypt$<salt>$<key>` with `hashlib.scrypt` and an `os.urandom(16)` salt and rewrites each `HASH(x) == stored` into `verify_password_hash(x, stored)`, which compares with `hmac.compare_digest`.
 - Cookie flags (`cookie_flags`): for a Django setting, `m = h.load(path)` then `h.assert_equal(m.NAME, True)`; for a Flask config key, `h.assert_equal(m.app.config["NAME"], True)`; for `set_cookie`, `h.invoke` the view then `h.assert_cookie_flags(name)`.
 
@@ -131,7 +133,6 @@ candidate carries Python tests, and is left out with the limitation
 when the snapshot occupies that path.
 
 Every changed `.py` file is also compiled with `python3 -m py_compile` in the sandbox (a
-`typecheck` check) and loaded once in the service with `runpy.run_path` under a module name
-that is not `__main__`. A missing third-party import or an environment variable the module reads
-at import time is recorded as a limitation (`runtime load check skipped for <path>: ...`); any
-other exception rejects the candidate as `candidate_load_failed`.
+`typecheck` check). The service never loads a changed module on its own host; the regression
+test, which loads it through `h.load` inside the sandbox, is what runs its top level. See
+"Runtime load check" in [repair-v1.md](repair-v1.md).

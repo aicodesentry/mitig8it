@@ -1,25 +1,22 @@
-# Mitig8it
+# mitig8it
 
 [![CI](https://github.com/aicodesentry/mitig8it/actions/workflows/ci.yml/badge.svg)](https://github.com/aicodesentry/mitig8it/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
+mitig8it reviews pull requests for exploitable code. It posts each finding as an inline comment
+and, where it can, a fix underneath as a suggestion you commit with one click. A fix is posted only
+after mitig8it has shown it works: it generates a regression test for that finding, requires the
+test to fail on the original code, applies the fix, and requires the test to pass. Nothing merges
+automatically, and mitig8it has no code path that commits to your branch.
+
 Built and maintained by [Neha Chaudhari](https://github.com/nebullii).
 
-Mitig8it reviews every pull request for exploitable code and posts the fix underneath the finding,
-as a suggestion you commit in one click.
+![A mitig8it review comment on a diff: a high-severity SQL injection finding, a suggested change that parameterises the query, and a line saying the regression test failed on the original code and passed with the change](docs/assets/review-suggestion.png)
 
-The idea is one sentence long and the whole product is an attempt to earn it. Find the issue, write
-the fix, and then prove it: generate a regression test for that specific finding, run it against
-the original code and require it to fail, apply the repair and require it to pass. Only a fix that
-survives that gets posted, as a GitHub suggestion block under the line it repairs. Nothing merges
-automatically, and the App holds no write access to your code: the suggestion becomes a commit when
-you click **Commit suggestion**, and there is no code path that could do it for you.
+## Two ways to run it
 
-![A Mitig8it review comment on a diff: a high-severity SQL injection finding, a suggested change that parameterises the query, and a line saying the regression test failed on the original code and passed with the change](docs/assets/review-suggestion.png)
-
-## Try it
-
-Add this file to a repository as `.github/workflows/mitig8it.yml`:
+**GitHub Action.** Runs in your own runner with your workflow's token and stores nothing. Add this
+file as `.github/workflows/mitig8it.yml`:
 
 ```yaml
 name: Security review
@@ -40,90 +37,69 @@ jobs:
       - uses: aicodesentry/mitig8it/action@v1
 ```
 
-That is the whole installation, and to remove it you delete the file. It runs in your own runner
-with your workflow's own token, and nothing leaves the runner. Inputs, permissions and what changes
-if you supply a model key: [action/README.md](action/README.md).
+The `v1` tag has not been released yet, so this snippet does not resolve today. See
+[docs/releasing.md](docs/releasing.md). Inputs, permissions and what changes when you add a model
+key are in [action/README.md](action/README.md).
 
-The hosted GitHub App at [mitig8it.com](https://mitig8it.com) runs the same pipeline on our
-infrastructure and adds what needs a database: a dashboard, per-repository history, suppressions
-and baselines.
+**GitHub App.** The hosted App at [www.mitig8it.com](https://www.mitig8it.com) runs the same
+detection on our infrastructure and adds a dashboard, per-repository history, suppressions and
+baselines. Fix generation is not enabled on the hosted App yet.
 
-## Numbers
-
-Measured in September 2026. Every cell links to the run that produced it.
-
-| What | Measured | Read it as |
-| --- | --- | --- |
-| Precision of findings that post | [0.67 to 0.97](docs/validation/vulnerable-corpus-2026-09.md#precision-before-and-after) | 172 findings adjudicated by hand across 23 vulnerable repositories. 0.67 for everything the scanner produces, 0.97 for what posts once the five worst tier 1 rules are quarantined. |
-| Recall on labelled vulnerabilities | [0.40 to 0.58](docs/validation/vulnerable-corpus-2026-09.md#recall) | Of 171 labelled vulnerabilities, 100 produced a finding on the labelled line. This is the weak half. |
-| Findings on clean code | [134 over 165 pull requests](docs/validation/real-repo-replay-2026-09.md) | Merged pull requests from 11 public libraries with no known vulnerability, 816 changed files. 30 of the 134 findings were read by hand and 29 were wrong, which is why five tier 1 rules are now quarantined. |
-| Tier 2 rules | [130, of which 124 post](docs/validation/tier2-coverage-2026-09.md) | Up from 25. Six are quarantined on their own measured precision. All written in-house, because [the public rule libraries forbid use in a paid service](docs/legal/third-party-rules.md). |
-| The Action on real repositories | [63 of 65 comments](docs/validation/action-trial-2026-09.md) | Installed on private copies of ten real repositories: 65 inline comments, 63 true positives, 1 false positive, 1 unsure. |
-| Evaluation corpus | [63 fixtures](benchmarks/remediation/README.md) | 51 repairs verified and 12 correct abstentions, under both the reference and engine-local adapters, with no unexpected failures. 46 of the 51 are verified by running a test; 5 are verified at `static_assertion`, where nothing is executed. |
-| Verified fixes on real vulnerable code | [17](docs/validation/static-assertion-2026-09.md) | Out of 249 findings in a supported family. 8 verified by running a test; 9 more verified at `static_assertion`, where nothing was executed and the rule that flagged the line was re-run over both file texts instead. Loading the module the proof names is still the binding constraint on the executed 8. |
-
-A 100% pass rate from the evaluation corpus is not a quality claim, and the reasons are written
-down beside it. [docs/validation/README.md](docs/validation/README.md) says how to read each of
-these.
+Both read the same optional [`.mitig8it.yml`](docs/getting-started/configuration.md) file.
 
 ## How it works
 
 1. A pull request arrives. The changed files are fetched, filtered by `.mitig8it.yml`, and capped
    at 200 files.
-2. Tier 1 is regex rules over the diff. Tier 2 is AST rules over the file, in 130 in-house
-   patterns. A rule whose measured precision is below 0.8 over at least three adjudicated findings
-   is quarantined: it still runs and is still counted, and nothing it produces reaches you.
-3. Findings are deduplicated, clustered and fingerprinted, so the same issue does not arrive twice.
-4. For a finding in one of six repair families, the engine writes a patch and then shows it is a
-   repair. Five families are shown by execution: a regression test that fails on the original tree
-   and passes on the repaired one. A workflow cannot be shown that way, so it is shown by static
-   assertion instead: the rule that flagged the line no longer matches, nothing else in the file
-   changed, and nothing ran. The engine refuses rather than guessing, and the refusal reasons are
-   the useful output, and they are counted.
-5. What survives is posted: an inline comment per finding, a suggestion block per proven fix, and
-   one check run. A re-run edits its own previous comments rather than posting beside them.
+2. Tier 1 runs regex rules over the diff. Tier 2 runs AST rules (OpenGrep) over each file. All
+   rules are written in this repository. Tier 3, optional, asks a model to triage the findings.
+3. A rule posts only if it passes the publication policy. A rule that fails it is quarantined: it
+   still runs and is counted, but nothing it finds reaches you.
+4. Findings are deduplicated, clustered and fingerprinted, so the same issue is not reported twice.
+5. For a finding in a supported repair family, the engine writes a patch and proves it. Seven
+   families on JavaScript and Python are proven by a test that fails before the fix and passes
+   after it. Workflow fixes are checked by static assertion: the rule no longer matches, nothing
+   else in the file changed, and nothing ran. When the engine cannot prove a fix, it says why
+   instead of guessing.
+6. mitig8it posts an inline comment per finding, a suggestion block per proven fix, and one check
+   run. A re-run edits its earlier comments instead of adding new ones.
 
-Why the proof exists, what it establishes and what it does not:
-[docs/design/prove-before-post.md](docs/design/prove-before-post.md).
+Why fixes must be proven, and what the proof does and does not establish:
+[docs/design/prove-before-post.md](docs/design/prove-before-post.md). Architecture:
+[docs/architecture/overview.md](docs/architecture/overview.md).
 
-## What it does not do yet
+## Measurements
 
-- **Eight verified fixes on real vulnerable code, and nine more that nothing ran for.** Of 249
-  corpus findings in a supported family, the template patches 62 and the service proves 16; 8 have
-  both halves, all 8 verify end to end, and all eight are hardcoded credentials. Every pair that
-  existed but did not verify is now refused before the work is done, with a reason that names the
-  cause, so the pair count says what it claims to. The constraint the corpus points at is narrower
-  than the proof: `dependency_not_available_in_sandbox` is the largest reason a finding gets no
-  proof, at 84, and a dependency-free sandbox can only load a dependency-free module. The 54
-  findings that have a patch and no proof now reach the weakest level, `static_assertion`, where
-  nothing is executed and the rule that flagged the line is re-run over the original and the
-  patched file; 9 of them hold, and every one of those carries, in the evidence a reviewer reads,
-  that no test ran, that nothing shows the vulnerability was reachable, and that the patched module
-  was never even loaded. An assertion is not a proof and the product does not call it one.
-  [docs/validation/static-assertion-2026-09.md](docs/validation/static-assertion-2026-09.md).
-- **Recall is the weak half, and it is uneven by class.** Deserialization and dynamic code
-  execution are near 1.00. Cross-site scripting reaches 26 of 32 labels but only 18 of those come
-  from rules allowed to post; path traversal is 7 of 14. A maintainer who reads a clean review and
-  concludes the file is clean would be wrong about half the time.
-- **Repair verification is development-grade, or weaker.** Tests run as ordinary subprocesses with
-  no network, kernel or filesystem isolation, in the App and the Action alike. Every executed
-  candidate is `development_unverified` and every comment says "development sandbox". The isolated
-  job is written and not yet proven to run. A statically asserted candidate is weaker still: it
-  executed nothing, and its comment says so instead of claiming a test result.
-- **Detection and repair cover different languages, and the difference is the point.** Tier 2
-  reads JavaScript, TypeScript, Python, Java, Go, Ruby, PHP and C#, plus 16 template extensions
-  and GitHub Actions workflows; JavaScript and Python carry most of the rules and the other five
-  carry a smaller set each. Repair is narrower on purpose, because a fix has to be shown to be a
-  fix: five families on JavaScript and Python (`sql_parameterization`, `command_arguments`,
-  `path_containment`, `hardcoded_credential`, `code_injection_eval`), and `workflow_hardening` on
-  workflows. A finding in a language with no repair family still posts; it says no automatic fix
-  is offered and why.
-- **Informational findings are not posted**, and a finding on a line the pull request did not touch
-  has nowhere to go: GitHub rejects an inline comment there. In the ten-repository trial that was
-  28 of 93 findings, counted in the summary and visible nowhere else. It is a defect and it is
-  open.
+Measured in September 2026. Each cell links to the run that produced it.
 
-Everything open, grouped: [ROADMAP.md](ROADMAP.md). Deliberately deferred engineering debt:
+| What | Measured | Read it as |
+| --- | --- | --- |
+| Precision of findings that post | [0.67 to 0.97](docs/validation/vulnerable-corpus-2026-09.md#precision-before-and-after) | 172 findings adjudicated by hand across 23 vulnerable repositories. 0.67 for everything the scanner produced, 0.97 for what posted once the five worst tier 1 rules were quarantined. |
+| Recall on labelled vulnerabilities | [0.40 to 0.58](docs/validation/vulnerable-corpus-2026-09.md#recall) | Of 171 labelled vulnerabilities, 100 produced a finding on the labelled line. Recall is the weaker half. |
+| Findings on clean code | [134 over 165 pull requests](docs/validation/real-repo-replay-2026-09.md) | Merged pull requests from 11 public libraries with no known vulnerability. 30 of the 134 findings were read by hand and 29 were wrong, which led to quarantining five tier 1 rules. |
+| The Action on real repositories | [63 of 65 comments](docs/validation/action-trial-2026-09.md) | Installed on private copies of ten real repositories: 63 true positives, 1 false positive, 1 unsure. |
+| Evaluation corpus | [63 fixtures](benchmarks/remediation/README.md) | 51 repairs verified and 12 correct abstentions under both adapters. |
+| Verified fixes on real vulnerable code | [17](docs/validation/static-assertion-2026-09.md) | Out of 249 findings in a supported family. 8 verified by running a test, 9 by static assertion only. |
+
+A 100% pass rate on the evaluation corpus is not a quality claim. How to read each number is in
+[docs/validation/README.md](docs/validation/README.md).
+
+## Limitations
+
+- **Few verified fixes on real code.** Most findings in a supported family get no proof, mainly
+  because the sandbox has no copy of the packages the code imports.
+- **Recall is uneven.** Some classes, such as deserialization, are close to fully detected; others,
+  such as path traversal, are near half. A clean review does not mean the code is clean.
+- **Repair verification is development-grade.** Tests run as ordinary subprocesses with no network,
+  kernel or filesystem isolation, and every fix comment says "development sandbox".
+- **Repair covers fewer languages than detection.** Detection reads JavaScript, TypeScript, Python,
+  Java, Go, Ruby, PHP, C#, templates and GitHub Actions workflows. Repair covers JavaScript, Python
+  and workflows. A finding without a repair still posts, with the reason no fix is offered.
+- **Some findings are not shown on the pull request.** Informational findings are not posted, and
+  GitHub rejects inline comments on lines the pull request did not touch. Those findings appear
+  only in the check summary.
+
+Open work: [ROADMAP.md](ROADMAP.md). Engineering debt left on purpose:
 [docs/architecture/known-debt.md](docs/architecture/known-debt.md).
 
 ## Reproduce the numbers
@@ -132,49 +108,41 @@ Everything open, grouped: [ROADMAP.md](ROADMAP.md). Deliberately deferred engine
 make deps && make bench
 ```
 
-Python 3.11, Node 22 or later, no database, no credentials, no model key. It runs the tier 1 and
-tier 2 precision gates and the evaluation corpus under both adapters, and prints one table. The
-dated reference output to compare against is in
-[docs/validation/README.md](docs/validation/README.md).
-
-`make test` runs every suite. The corpus and replay measurements are larger than one command:
-they download 23 third-party repositories and replay 165 pull requests, and each document names
-the command that reproduces it.
+This needs Python 3.11 and Node 22 or later, and no database, credentials or model key. It runs
+the rule quality gate, the tier 1 and tier 2 precision gates and the evaluation corpus, and prints
+one table. Compare it with the reference output in
+[docs/validation/README.md](docs/validation/README.md). `make test` runs every test suite. The
+corpus and replay measurements download third-party repositories, and each document names its own
+command.
 
 ## Repository layout
 
-| Path | What is in it |
+| Path | Contents |
 | --- | --- |
-| `action/` | The GitHub Action: orchestrator, publisher, image. |
-| `services/api-service/` | Control plane: auth, webhooks, REST API, migrations. |
+| `action/` | The GitHub Action. |
+| `services/api-service/` | Control plane: sign-in, webhooks, REST API, migrations. |
 | `services/github-service/` | GitHub App adapter: files, comments, check runs. |
-| `services/analysis-service/` | Detection. Tier 1 rules, tier 2 rule packs, clustering. |
-| `services/remediation-service/` | Repair: templates, proof generation, sandbox, agent loop. |
+| `services/analysis-service/` | Detection rules and the analysis engine. |
+| `services/remediation-service/` | Repair: templates, proof generation, sandbox. |
 | `frontend/` | The dashboard. |
+| `proto/` | gRPC definitions for internal calls. |
+| `infrastructure/` | AWS Terraform and host files, local monitoring config. |
 | `benchmarks/` | Precision gates and the remediation evaluation corpus. |
-| `scripts/replay/` | The harness that replays real pull requests. |
-| `docs/validation/` | Every measurement, with the run that produced it. |
-| `docs/history/` | Dated reviews, kept as written and not maintained. |
-| `CHANGELOG.md` | What each release contains. |
-| `docs/releasing.md` | What a version promises, how a release is cut, and the Marketplace answer. |
-
-A fuller description of each component and its interfaces is in
-[docs/reference/system-overview.md](docs/reference/system-overview.md).
+| `scripts/` | Setup, verification and replay scripts. |
+| `docs/` | All other documentation. Start at [docs/README.md](docs/README.md). |
 
 ## Contributing
 
-[CONTRIBUTING.md](CONTRIBUTING.md) covers running the tests and benchmarks, adding a rule with the
-measurement the posting policy needs, adding a fixture, and adding a repair family. Eight bounded
-starting points are in
+[CONTRIBUTING.md](CONTRIBUTING.md) covers running the tests and benchmarks and what a new rule,
+fixture or repair family needs. Starting points are in
 [docs/contributing/good-first-issues.md](docs/contributing/good-first-issues.md). A false positive
-is the most useful thing you can report, and there is a form for it.
-
+is the most useful thing you can report, and there is an issue form for it.
 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) applies.
 
 ## Security
 
-Report a vulnerability in Mitig8it to support@mitig8it.com, not to the issue tracker.
-[SECURITY.md](SECURITY.md) says what is in scope and what to expect.
+Report a vulnerability in mitig8it to support@mitig8it.com, not to the issue tracker.
+[SECURITY.md](SECURITY.md) says what is in scope.
 
 ## License
 

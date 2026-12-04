@@ -1,6 +1,9 @@
 # Two repair families: password hashing and cookie flags
 
-Written 2026-10-17, on `feat/families-weak-hash-cookie-flags`.
+Written 2026-10-17, on `feat/families-weak-hash-cookie-flags`. This record covers the
+`password_hashing` and `cookie_flags` repair families: what each repairs, what each refuses by
+name, what the generated proof asserts, what was measured on sixteen fixtures, and what was not
+measured. It is for anyone extending these families or judging how far they reach.
 
 ## Why
 

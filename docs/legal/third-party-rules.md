@@ -1,6 +1,10 @@
 # Third-party scanner rules: licence review
 
-Mitig8it is a paid service whose value derives substantially from the security rules it
+This page records the licence review of the public Semgrep and OpenGrep rule libraries, why
+neither is used, and the procedure for importing any third-party rule in future. It is for
+contributors adding detection rules and for anyone checking rule provenance.
+
+mitig8it is a paid service whose value derives substantially from the security rules it
 runs. That makes the licence of any rule we did not write ourselves a product question,
 not a formality. This page records what was checked before the tier 2 rule set was
 widened in September 2026, what the answer was, and what we did about it.

@@ -1,8 +1,10 @@
 # Good first issues
 
-Eight bounded pieces of work, each drawn from [../architecture/known-debt.md](../architecture/known-debt.md),
-where the problem is already understood and written down. None of them needs a decision from
-anyone. Each says the file to start in, what "done" looks like, and how to check.
+This page lists eight bounded pieces of work for new contributors. Each is drawn from
+[known-debt.md](../architecture/known-debt.md), where the problem is already understood and
+written down, and none needs a decision from anyone. Each says the file to start in, what "done"
+looks like, and how to check. All eight were checked against the code on 2026-12-04 and are still
+open.
 
 Set up first: [CONTRIBUTING.md](../../CONTRIBUTING.md), then `make deps`.
 
@@ -114,17 +116,16 @@ findings must be identical before and after.
 There are four independent mappings from an error to "retryable" or "fail closed", with no shared
 module. Two of them live in this one file and disagree: `isTransientServiceError` and
 `isTransientInfrastructureError` take opposite views of `ECONNREFUSED`, `ETIMEDOUT`, `EAI_AGAIN`,
-`ENOTFOUND` and any 5xx. The other two are the inline chain in
-`services/api-service/src/services/remediationWorkflow.js` that decides `queued` against
-`inconclusive`, and `isRetryableMetadataError` in
-`services/api-service/src/clients/grpcConnection.js`. The github service has its own split in
+`ENOTFOUND` and any 5xx. The other two are `isTransientRepairFailure` in
+`services/api-service/src/services/remediationWorkflow.js`, which decides `queued` against
+`inconclusive`, and the retrying reader's `RETRYABLE_STATUSES` in
 `services/github-service/src/services/githubInternalOperations.js`.
 
 The disagreement is probably correct: one decides whether to retry a call, the other whether a
 required tier may be treated as absent, and fail-closed analysis should treat fewer things as
 transient than a retry loop does. Nobody has written that down, so it currently reads as a bug.
 
-Do not unify them. Add a doc comment above each of the five, naming the question it answers, who
+Do not unify them. Add a doc comment above each of the four, naming the question it answers, who
 calls it, and what happens on a wrong answer in each direction. Then add a short section to
 `docs/architecture/known-debt.md` replacing the current entry with what you found.
 
@@ -151,21 +152,22 @@ an existing file.
 
 ---
 
-## 7. Audit the two actions that are not audited
+## 7. Audit inline fix publication
 
-**Start in** `services/api-service/src/services/remediationWorkflow.js`.
+**Start in** `services/api-service/src/db/remediation.js`, function `audit`.
 
-`audit_logs` records an apply and a merge. It does not record inline fix publication or user
-feedback, so the record of what the product did to a repository has two holes in it. The database
-audit of 22 September 2026 found this.
+`audit_logs` records remediation requests, cancellations, applied actions
+(`remediation.action.checking`, `remediation.action.completed`) and user feedback
+(`remediation.feedback.recorded`). It does not record the publication of an inline fix, so the
+record of what the product did to a repository has a hole in it. The database audit of
+22 September 2026 found this.
 
-Emit an audit row on both, with the same shape the existing apply and merge rows use. Find those
-two call sites and follow them exactly: the same actor field, the same resource identifiers, the
-same reason string convention.
+Emit an audit row when a fix is published, with the same shape the existing rows use: the same
+actor field, the same resource identifiers, the same action naming convention.
 
 **Verify.** `make test-api`, then
 `cd services/api-service && npm run test:integration:lifecycle`, which exercises the lifecycle
-against a real database and is where an assertion on the new rows belongs.
+against a real database and is where an assertion on the new row belongs.
 
 ---
 

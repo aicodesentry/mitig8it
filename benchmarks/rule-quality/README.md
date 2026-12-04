@@ -1,9 +1,17 @@
 # Rule publication criterion
 
+This document defines the evidence a detection rule needs before it may post a finding, and
+where that criterion is enforced. It is for contributors who add or change rules, and for anyone
+checking what a release does and does not prove.
+
+## Running the gate
+
 Run `python -m benchmarks.rule_quality_gate` from the repository root (Python 3.11
 and PyYAML), or `make bench-rule-quality`. The command exits 2 on failure. CI,
 `make bench`, and the image release workflow enforce this check. The optional
 `--output /tmp/rule-quality.json` writes the full machine-readable report.
+
+## The criterion
 
 Existing postable rules are recorded, by definition SHA-256, in
 `legacy-posting.json`. This is a compatibility exception, explicitly reported as
@@ -87,8 +95,9 @@ ready. `--component analysis` requires the promotion gate to pass, at least one
 validated posting rule, and zero unvalidated legacy posting rules. Quarantined
 rules are disabled and need not be promoted. The default `all` also requires
 independent remediation release evidence. `--report-only` is for inspection;
-`--compatibility` is restricted to staging and reports `production_ready: false`
-even when compatibility admission passes.
+`--compatibility` is the composite action's `staging` mode (no staging environment
+is deployed) and reports `production_ready: false` even when compatibility
+admission passes.
 
 The checked-in `services/analysis-service/src/publication-policy.json` is a
 compiled allowlist, checked against the canonical evidence on every gate run.
@@ -114,10 +123,7 @@ repair artifacts remain reportable.
 | --- | --- |
 | CI and `make bench-rule-quality` | Promotion evidence and exact packaged runtime allowlist; CI separately reports production readiness without claiming it passed. |
 | Version/image release | Strict combined readiness before image push, tag changes, or GitHub release creation. |
-| Analysis Cloud Run deployment | Strict analysis readiness for production; compatibility admission for staging. |
-| Remediation Cloud Run deployment, including sandbox job image | Strict remediation readiness for production; compatibility admission for staging. |
-| API, GitHub service, and Firebase deployments | Strict combined readiness for production; compatibility admission for staging. |
-| Manual dispatch and reusable deployment workflows | Each leaf workflow invokes the local quality-readiness composite before cloud authentication and shipping. |
+| `Deploy AWS` workflow (`build-images`, `deploy-backend` and `frontend` jobs) | Each job runs the `quality-readiness` composite action with `environment: production` and `component: all` before AWS authentication. |
 | Action source builds, local compose, and direct analysis calls | Packaged exact-definition runtime admission and independent publisher refusal still apply; a development build is not evidence of readiness. |
 | LangSmith security-curation publisher | Publishes evaluation dataset examples only; it cannot approve a rule, enable repairs, publish product comments, or deploy a service. |
 

@@ -1,6 +1,6 @@
 # Application recommendation dataset v2 sources
 
-`application_cases_v2.json` contains 120 locally authored benchmark cases for Mitig8it's Python, JavaScript, and TypeScript PR-triage path. It has 40 distinct scenario lineages, each with a vulnerable, explicitly safe, and genuinely missing-context variant. The source snippets are synthetic adaptations of documented security properties; they do not reproduce proprietary code or claim to reproduce a CVE.
+`application_cases_v2.json` contains 120 locally authored benchmark cases for mitig8it's Python, JavaScript, and TypeScript PR-triage path. It has 40 distinct scenario lineages, each with a vulnerable, explicitly safe, and genuinely missing-context variant. The source snippets are synthetic adaptations of documented security properties; they do not reproduce proprietary code or claim to reproduce a CVE.
 
 The frozen `application_cases.json` remains the 24-case v1 record. V2 migrates those 24 case IDs and records the v1 SHA-256 in dataset metadata. The v2 copies use one neutral finding title, confidence value, evidence statement, and conditional remediation per lineage; remove standalone repository comments that disclosed adjudication context; and add split-isolation metadata. V1 itself is unchanged.
 
@@ -73,6 +73,6 @@ The labels address only the reported vulnerability class. For example, a safe ar
 - All examples use reserved `.invalid` domains, synthetic identifiers, and synthetic credential placeholders.
 - The positive lifecycle-script and CI cases show an actual attacker-controlled artifact or checkout crossing an explicit execution and credential boundary. Ordinary package scripts, mutable search paths, session settings, or CI activity are not treated as vulnerabilities on their own.
 - SSRF safe cases remove request control over complete destinations or canonically classify direct IPs, and disable redirects where relevant. The symlink-safe case uses a single-component allowlist with a directory-relative no-follow open to avoid a check-to-open gap.
-- Each finding line maps exactly to its patch. New patches contain 10–40 source lines, and all Python snippets pass local AST parsing through the offline validator.
+- Each finding line maps exactly to its patch. New patches contain 10 to 40 source lines, and all Python snippets pass local AST parsing through the offline validator.
 - Source pages were opened and reviewed on 2026-10-06. Dates embedded in inherited v1 advisory references remain in the dataset source objects; access dates are not presented as publication dates.
 - No snippet, helper, package, credential, or service endpoint is copied from a vulnerable product implementation. `scenario_basis: adapted_synthetic` is the controlling provenance label.

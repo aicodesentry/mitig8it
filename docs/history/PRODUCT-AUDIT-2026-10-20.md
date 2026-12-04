@@ -1,4 +1,4 @@
-# Mitig8it product audit — 2026-10-20
+# Mitig8it product audit, 2026-10-20
 
 ## Verdict
 
@@ -6,13 +6,13 @@ Mitig8it has a credible core idea: security findings appear in the pull request 
 
 ## Captured steps
 
-1. **Desktop homepage — mixed.** The value proposition and pull-request example are clear. The page overstates the verification coverage, uses low-contrast secondary text, and follows a repetitive dark-card marketing pattern.
-2. **Mobile homepage — broken.** At a 390px viewport, the sign-in control, headline, trust line, review example, caption, and commit button overflow horizontally.
-3. **Sample review — mixed.** This is the best product proof, but the same synthetic review is immediately followed by a screenshot that makes the first artifact feel redundant. The page does not explain coverage, failure, or abstention rates.
-4. **Security page — mixed.** It is unusually candid about the development-grade sandbox and static assertions, but this honesty contradicts the homepage's blanket claim that each fix is proven by a regression test.
-5. **GitHub authorization — healthy handoff, weak brand.** OAuth works and clearly names Mitig8it. The app mark is an unreadably small wordmark inside a black square.
-6. **Benchmarks page — poor.** A page named “Benchmarks” lists things that should be measured but publishes no values, methodology, dates, or links to the repository's real benchmark evidence.
-7. **Customers page — poor.** A page named “Customers” contains audience hypotheses, not customers, logos, quotes, deployments, or outcomes.
+1. **Desktop homepage: mixed.** The value proposition and pull-request example are clear. The page overstates the verification coverage, uses low-contrast secondary text, and follows a repetitive dark-card marketing pattern.
+2. **Mobile homepage: broken.** At a 390px viewport, the sign-in control, headline, trust line, review example, caption, and commit button overflow horizontally.
+3. **Sample review: mixed.** This is the best product proof, but the same synthetic review is immediately followed by a screenshot that makes the first artifact feel redundant. The page does not explain coverage, failure, or abstention rates.
+4. **Security page: mixed.** It is unusually candid about the development-grade sandbox and static assertions, but this honesty contradicts the homepage's blanket claim that each fix is proven by a regression test.
+5. **GitHub authorization: healthy handoff, weak brand.** OAuth works and clearly names Mitig8it. The app mark is an unreadably small wordmark inside a black square.
+6. **Benchmarks page: poor.** A page named “Benchmarks” lists things that should be measured but publishes no values, methodology, dates, or links to the repository's real benchmark evidence.
+7. **Customers page: poor.** A page named “Customers” contains audience hypotheses, not customers, logos, quotes, deployments, or outcomes.
 
 ## Why it reads as slop
 
