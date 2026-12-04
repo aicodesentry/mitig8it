@@ -1,0 +1,218 @@
+# Production stack for one EC2 host (t3.small, 2 GB RAM + 2 GB swap).
+# Run by deploy.sh from /opt/mitig8it. Only Caddy publishes ports.
+#
+# Interpolated from --env-file host.env and release.env:
+#   ECR_REGISTRY, IMAGE_TAG, API_HOST, FRONTEND_URL
+# Secrets come from env/<svc>.env, written by render-env.sh from SSM.
+#
+# Internal calls are plaintext gRPC on the private compose network. The API only
+# fetches a Cloud Run identity token on TLS channels or when an *_AUDIENCE is set,
+# so GRPC_TRANSPORT_TLS=false and empty audiences below keep it off the metadata
+# server. Values set here override anything in env/<svc>.env.
+
+name: mitig8it
+
+x-awslogs: &awslogs
+  awslogs-group: /mitig8it/prod
+  awslogs-region: us-east-2
+  mode: non-blocking
+  max-buffer-size: 4m
+
+x-common: &common
+  restart: unless-stopped
+  security_opt:
+    - no-new-privileges:true
+  networks:
+    - backend
+
+services:
+  api:
+    <<: *common
+    image: ${ECR_REGISTRY:?ECR_REGISTRY is required}/mitig8it/api-service:${IMAGE_TAG:?IMAGE_TAG is required}
+    env_file:
+      - ./env/api.env
+    environment:
+      NODE_ENV: production
+      DEPLOY_ENVIRONMENT: production
+      PORT: "3000"
+      NODE_OPTIONS: --max-old-space-size=384
+      FRONTEND_URL: ${FRONTEND_URL:?FRONTEND_URL is required}
+      GITHUB_CALLBACK_URL: ${FRONTEND_URL}/auth/github/callback
+      GITHUB_APP_SLUG: mitig8it
+      # Migrations run in deploy.sh with the migration credential, never at boot.
+      AUTO_MIGRATE: "false"
+      METRICS_LOOPBACK_ENABLED: "false"
+      INTERNAL_SERVICE_TRANSPORT: grpc
+      GRPC_TRANSPORT_TLS: "false"
+      GITHUB_GRPC_URL: github:8080
+      ANALYSIS_GRPC_URL: analysis:8080
+      GITHUB_GRPC_AUDIENCE: ""
+      ANALYSIS_GRPC_AUDIENCE: ""
+      GITHUB_SERVICE_AUDIENCE: ""
+      # http:// on purpose: an https URL would be turned into an identity token audience.
+      GITHUB_SERVICE_URL: http://github:8080
+      ANALYSIS_SERVICE_URL: http://analysis:8080
+      REMEDIATION_SERVICE_URL: http://remediation:8002
+      REMEDIATION_SERVICE_AUDIENCE: ""
+      REMEDIATION_ENABLED: "false"
+      REMEDIATION_WORKER_INPROCESS: "false"
+      REMEDIATION_WORKER_ENABLED: "false"
+    mem_limit: 512m
+    depends_on:
+      github:
+        condition: service_healthy
+      analysis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+    logging:
+      driver: awslogs
+      options:
+        <<: *awslogs
+        awslogs-stream: api
+
+  github:
+    <<: *common
+    image: ${ECR_REGISTRY}/mitig8it/github-service:${IMAGE_TAG}
+    env_file:
+      - ./env/github.env
+    environment:
+      NODE_ENV: production
+      DEPLOY_ENVIRONMENT: production
+      SERVICE_MODE: grpc
+      PORT: "8080"
+      NODE_OPTIONS: --max-old-space-size=192
+      FRONTEND_URL: ${FRONTEND_URL}
+    mem_limit: 256m
+    healthcheck:
+      # Standard gRPC health Check; reply bytes 08 01 mean SERVING.
+      test:
+        - CMD
+        - node
+        - -e
+        - "const g=require('@grpc/grpc-js');const c=new g.Client('127.0.0.1:8080',g.credentials.createInsecure());c.makeUnaryRequest('/grpc.health.v1.Health/Check',()=>Buffer.alloc(0),(b)=>b,{},new g.Metadata(),{deadline:Date.now()+3000},(e,r)=>process.exit(!e&&r&&r.equals(Buffer.from([8,1]))?0:1))"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    logging:
+      driver: awslogs
+      options:
+        <<: *awslogs
+        awslogs-stream: github
+
+  analysis:
+    <<: *common
+    image: ${ECR_REGISTRY}/mitig8it/analysis-service:${IMAGE_TAG}
+    env_file:
+      - ./env/analysis.env
+    environment:
+      SERVICE_MODE: grpc
+      DEPLOY_ENVIRONMENT: production
+      PORT: "8080"
+      FRONTEND_URL: ${FRONTEND_URL}
+      # Default is 10 threads; fewer keeps peak memory inside mem_limit.
+      GRPC_WORKERS: "4"
+    mem_limit: 512m
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import grpc,sys;from grpc_health.v1 import health_pb2 as p,health_pb2_grpc as s;r=s.HealthStub(grpc.insecure_channel('127.0.0.1:8080')).Check(p.HealthCheckRequest(),timeout=3);sys.exit(0 if r.status==1 else 1)"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    logging:
+      driver: awslogs
+      options:
+        <<: *awslogs
+        awslogs-stream: analysis
+
+  # Opt-in. The service refuses SANDBOX_DRIVER=local in production by design, and
+  # AWS has no isolated sandbox yet (GCP used a Cloud Run Job). The API runs with
+  # REMEDIATION_ENABLED=false, so nothing calls this. Start it only once an
+  # isolated driver exists: COMPOSE_PROFILES=remediation.
+  remediation:
+    <<: *common
+    profiles: ["remediation"]
+    image: ${ECR_REGISTRY}/mitig8it/remediation-service:${IMAGE_TAG}
+    env_file:
+      - ./env/remediation.env
+    environment:
+      DEPLOY_ENVIRONMENT: production
+      OTEL_SERVICE_NAME: remediation-service
+      REMEDIATION_EXECUTION_BACKEND: local
+      REMEDIATION_LOCAL_STATE_DIR: /var/lib/remediation
+      REMEDIATION_WORKER_INPROCESS: "true"
+      REMEDIATION_WORKER_POLL_SECONDS: "2"
+      SANDBOX_BROKER_MODE: inprocess
+      # No isolation: never set either ATTESTED flag to true on this host.
+      SANDBOX_DRIVER: local
+      SANDBOX_LOCAL_WORKSPACE_ROOT: /tmp/sandbox
+      SANDBOX_NETWORK_POLICY_ATTESTED: "false"
+      SANDBOX_NODE_LIMITS_ATTESTED: "false"
+    cap_drop:
+      - ALL
+    volumes:
+      - remediation_data:/var/lib/remediation
+    mem_limit: 384m
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import sys,urllib.request;sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8002/health',timeout=3).status==200 else 1)"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    logging:
+      driver: awslogs
+      options:
+        <<: *awslogs
+        awslogs-stream: remediation
+
+  caddy:
+    <<: *common
+    image: caddy:2.8.4-alpine
+    env_file:
+      - ./env/caddy.env
+    environment:
+      API_HOST: ${API_HOST:?API_HOST is required}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    mem_limit: 64m
+    depends_on:
+      api:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    logging:
+      driver: awslogs
+      options:
+        <<: *awslogs
+        awslogs-stream: caddy
+
+networks:
+  backend:
+    driver: bridge
+
+volumes:
+  remediation_data:
+  caddy_data:
+  caddy_config:
